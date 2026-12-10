@@ -755,7 +755,7 @@ ApplicationWindow {
             lines: sampleLines
         })
         readonly property var rendered: backend.preview(labelDraft, backend.resolve(labelDraft, sampleRecord))
-        readonly property var choices: ["", "CS", "AB", "AJ", "AQ", "AP", "BG", "CR", "CK"]
+        readonly property var choices: ["", "CS", "AB", "AJ", "BG", "CR", "CK"]
         function edit(label) {
             draftId = label.id
             templateName.text = label.name
