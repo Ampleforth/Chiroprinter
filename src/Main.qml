@@ -788,7 +788,16 @@ ApplicationWindow {
         objectName: "settingsEditor"
         title: qsTr("Settings")
         width: 570
+        property string resultStatus: ""
+        Connections {
+            target: backend
+            function onStatusChanged() {
+                if (settingsEditor.opened)
+                    settingsEditor.resultStatus = backend.status
+            }
+        }
         function edit() {
+            resultStatus = ""
             settingsTabs.currentIndex = 0
             apiEditor.load()
             printEditor.load()
@@ -834,7 +843,7 @@ ApplicationWindow {
                             TextField { id: apiSecret; Layout.fillWidth: true; echoMode: TextInput.Password; Accessible.name: qsTr("Client secret") }
                         }
                         Caption { Layout.fillWidth: true; text: qsTr("The client secret is saved in your system credential store. Leave it blank to keep the saved secret.") }
-                        Caption { Layout.fillWidth: true; text: backend.status }
+                        Caption { Layout.fillWidth: true; text: settingsEditor.resultStatus; visible: text.length > 0 }
                         RowLayout {
                             Layout.fillWidth: true
                             Button {
@@ -881,7 +890,7 @@ ApplicationWindow {
                             }
                         }
                         Caption { Layout.fillWidth: true; text: qsTr("The preferred printer opens preselected in the system print dialog.") }
-                        Caption { Layout.fillWidth: true; text: backend.status }
+                        Caption { Layout.fillWidth: true; text: settingsEditor.resultStatus; visible: text.length > 0 }
                         RowLayout {
                             Layout.alignment: Qt.AlignRight
                             Button { text: qsTr("Cancel"); onClicked: settingsEditor.close() }
@@ -903,7 +912,7 @@ ApplicationWindow {
                         Layout.fillWidth: true
                         text: qsTr("Import merges branches by name and keeps both versions when templates differ.")
                     }
-                    Caption { Layout.fillWidth: true; text: backend.status }
+                    Caption { Layout.fillWidth: true; text: settingsEditor.resultStatus; visible: text.length > 0 }
                     Item { Layout.fillHeight: true }
                     RowLayout {
                         Layout.alignment: Qt.AlignRight
@@ -1057,15 +1066,15 @@ ApplicationWindow {
                 Label { text: qsTr("Template name") }
                 TextField { id: templateName; objectName: "templateName"; Layout.fillWidth: true; Accessible.name: qsTr("Template name") }
                 Label { text: qsTr("Width (mm)") }
-                TextField { id: labelWidth; Layout.preferredWidth: 64; Accessible.name: qsTr("Width (mm)"); inputMethodHints: Qt.ImhFormattedNumbersOnly }
+                TextField { id: labelWidth; Layout.preferredWidth: 92; Accessible.name: qsTr("Width (mm)"); inputMethodHints: Qt.ImhFormattedNumbersOnly }
                 Label { text: qsTr("Height (mm)") }
-                TextField { id: labelHeight; Layout.preferredWidth: 64; Accessible.name: qsTr("Height (mm)"); inputMethodHints: Qt.ImhFormattedNumbersOnly }
+                TextField { id: labelHeight; Layout.preferredWidth: 92; Accessible.name: qsTr("Height (mm)"); inputMethodHints: Qt.ImhFormattedNumbersOnly }
                 CheckBox { id: centered; text: qsTr("Center text") }
             }
             RowLayout {
                 Layout.fillWidth: true
                 Label { text: qsTr("Match only when Koha field") }
-                TextField { id: matchCode; Layout.preferredWidth: 84; maximumLength: 48; placeholderText: "LOCATION"; Accessible.name: qsTr("Match Koha field") }
+                TextField { id: matchCode; Layout.preferredWidth: 128; maximumLength: 48; placeholderText: "LOCATION"; Accessible.name: qsTr("Match Koha field") }
                 Label { text: qsTr("equals") }
                 TextField { id: matchValue; Layout.preferredWidth: 145; placeholderText: "MAIN"; Accessible.name: qsTr("Match value") }
                 Caption { Layout.fillWidth: true; text: qsTr("Leave both blank to offer this template for every item in the selected branch.") }
