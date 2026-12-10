@@ -11,7 +11,7 @@ ApplicationWindow {
     minimumWidth: 820
     minimumHeight: 590
     visible: true
-    title: qsTr("Chiroprinter")
+    title: qsTr("Chiroprinter Beta")
     color: theme.background
     Material.theme: theme.light ? Material.Light : Material.Dark
     Material.accent: theme.accent
@@ -194,6 +194,25 @@ ApplicationWindow {
         radius: theme.radius
     }
 
+    component ActionIcon: ToolButton {
+        id: action
+        property string hint
+        icon.width: 20
+        icon.height: 20
+        implicitWidth: 44
+        implicitHeight: 44
+        ToolTip.visible: hovered
+        ToolTip.text: hint
+        background: Rectangle {
+            anchors.centerIn: parent
+            width: Math.min(parent.width, 38)
+            height: Math.min(parent.height, 38)
+            radius: theme.radius
+            color: action.down ? "#54586e" : action.hovered || theme.light ? "#282a36" : "transparent"
+            border.color: action.activeFocus ? action.icon.color : "transparent"
+        }
+    }
+
     component BranchTableRow: Panel {
         id: tableRow
         property string branchName
@@ -227,30 +246,25 @@ ApplicationWindow {
                     anchors.fill: parent
                     spacing: 0
                     visible: !tableRow.heading
-                    ToolButton {
-                        id: renameBranch
+                    ActionIcon {
                         Layout.fillWidth: true
                         Layout.fillHeight: true
                         icon.source: "qrc:/pencil.svg"
-                        icon.width: 19
-                        icon.height: 19
+                        icon.color: "#bd93f9"
                         Accessible.name: qsTr("Rename branch %1").arg(tableRow.branchName)
-                        ToolTip.visible: hovered
-                        ToolTip.text: qsTr("Rename")
+                        hint: qsTr("Rename")
                         enabled: !win.batchBusy
                         onClicked: tableRow.rename()
                     }
                     Rectangle { Layout.preferredWidth: 1; Layout.fillHeight: true; color: tableRow.border.color }
-                    ToolButton {
+                    ActionIcon {
                         objectName: tableRow.heading ? "" : "removeBranch"
                         Layout.fillWidth: true
                         Layout.fillHeight: true
                         icon.source: "qrc:/trash.svg"
-                        icon.width: 19
-                        icon.height: 19
+                        icon.color: "#ff5555"
                         Accessible.name: qsTr("Delete branch %1").arg(tableRow.branchName)
-                        ToolTip.visible: hovered
-                        ToolTip.text: qsTr("Delete branch")
+                        hint: qsTr("Delete branch")
                         enabled: !win.batchBusy
                         onClicked: tableRow.remove()
                     }
@@ -299,14 +313,12 @@ ApplicationWindow {
             Button { text: qsTr("Scan"); checked: win.mode < 2; onClicked: win.goTo(win.mode === 1 ? 1 : 0) }
             Button { text: qsTr("Templates"); checked: win.mode === 2; onClicked: win.goTo(2) }
             Button { text: qsTr("Branches"); checked: win.mode === 3; onClicked: win.goTo(3) }
-            ToolButton {
+            ActionIcon {
                 objectName: "openSettings"
                 icon.source: "qrc:/gear.svg"
-                icon.width: 23
-                icon.height: 23
+                icon.color: "#ffb86c"
                 Accessible.name: qsTr("Settings")
-                ToolTip.visible: hovered
-                ToolTip.text: qsTr("Settings")
+                hint: qsTr("Settings")
                 enabled: !win.batchBusy
                 onClicked: settingsEditor.edit()
             }
@@ -664,9 +676,30 @@ ApplicationWindow {
                                                                                : qsTr("Available for all items")
                                     }
                                 }
-                                Button { text: qsTr("Edit"); onClicked: editor.edit(templateRow.modelData) }
-                                Button { text: qsTr("Clone…"); onClicked: { cloneDialog.label = templateRow.modelData; cloneDialog.open() } }
-                                Button { text: qsTr("Delete…"); onClicked: { deleteDialog.label = templateRow.modelData; deleteDialog.open() } }
+                                ActionIcon {
+                                    objectName: "editTemplateIcon"
+                                    icon.source: "qrc:/pencil.svg"
+                                    icon.color: "#bd93f9"
+                                    Accessible.name: qsTr("Edit template %1").arg(templateRow.modelData.name)
+                                    hint: qsTr("Edit template")
+                                    onClicked: editor.edit(templateRow.modelData)
+                                }
+                                ActionIcon {
+                                    objectName: "cloneTemplateIcon"
+                                    icon.source: "qrc:/copy.svg"
+                                    icon.color: "#8be9fd"
+                                    Accessible.name: qsTr("Clone template %1").arg(templateRow.modelData.name)
+                                    hint: qsTr("Clone template")
+                                    onClicked: { cloneDialog.label = templateRow.modelData; cloneDialog.open() }
+                                }
+                                ActionIcon {
+                                    objectName: "deleteTemplateIcon"
+                                    icon.source: "qrc:/trash.svg"
+                                    icon.color: "#ff5555"
+                                    Accessible.name: qsTr("Delete template %1").arg(templateRow.modelData.name)
+                                    hint: qsTr("Delete template")
+                                    onClicked: { deleteDialog.label = templateRow.modelData; deleteDialog.open() }
+                                }
                             }
                             ScrollBar.vertical: ScrollBar {}
                         }
@@ -1421,6 +1454,8 @@ ApplicationWindow {
 
     Dialog {
         id: cloneDialog
+        objectName: "cloneTemplateDialog"
+        focus: true
         width: 360
         property var label: ({})
         title: qsTr("Clone %1").arg(label.name || "")
@@ -1443,6 +1478,8 @@ ApplicationWindow {
 
     Dialog {
         id: deleteDialog
+        objectName: "deleteTemplateDialog"
+        focus: true
         width: 420
         property var label: ({})
         title: qsTr("Delete %1?").arg(label.name || "")

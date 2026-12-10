@@ -834,6 +834,22 @@ private slots:
         QCOMPARE(lines.at(1).toMap().value("value").toString(), QString("fic"));
 
         QTRY_VERIFY(!editor->property("visible").toBool());
+        press("editTemplateIcon");
+        QTRY_VERIFY(editor->property("opened").toBool());
+        QCOMPARE(item(window->contentItem(), "templateName")->property("text").toString(), QString("Test spine label"));
+        QVERIFY(QMetaObject::invokeMethod(editor, "close"));
+        QTRY_VERIFY(!editor->property("visible").toBool());
+
+        for (const auto &action : {qMakePair("cloneTemplateIcon", "cloneTemplateDialog"),
+                                   qMakePair("deleteTemplateIcon", "deleteTemplateDialog")}) {
+            press(QString::fromLatin1(action.first));
+            auto *dialog = window->findChild<QObject *>(QString::fromLatin1(action.second));
+            QVERIFY(dialog);
+            QTRY_VERIFY(dialog->property("opened").toBool());
+            QTest::keyClick(window, Qt::Key_Escape);
+            QTRY_VERIFY(!dialog->property("visible").toBool());
+        }
+        QCOMPARE(backend.branches().first().toMap().value("templates").toList(), saved);
         QTcpServer koha;
         QVERIFY(koha.listen(QHostAddress::LocalHost));
         QVERIFY(backend.saveSipSettings({{"host", "127.0.0.1"}, {"port", koha.serverPort()},

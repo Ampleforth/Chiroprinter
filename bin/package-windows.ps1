@@ -51,7 +51,7 @@ foreach ($license in @("LGPL-3.0-only.txt", "GPL-3.0-only.txt")) {
     Invoke-WebRequest "https://raw.githubusercontent.com/qt/qtbase/v6.8.3/LICENSES/$license" -OutFile (Join-Path $package $license)
 }
 @'
-Chiroprinter for Windows x64
+Chiroprinter 0.1.0-beta.1 for Windows x64
 
 Extract this folder and open Chiroprinter.exe. Keep the DLLs and subfolders
 with the executable. Configure Koha and your printer through the Settings gear.
@@ -105,6 +105,6 @@ foreach ($encoding in @([Text.Encoding]::GetEncoding(28591), [Text.Encoding]::Un
     $unexpectedUrls = $urls | Where-Object { $_ -notmatch '^https?://(?:www\.w3\.org|www\.qt\.io|qt\.io|qt-project\.org|www\.qt-project\.org|doc\.qt\.io)$' }
     if ($unexpectedUrls) { throw "Unexpected URL hostname embedded in Chiroprinter.exe." }
 }
-$archive = Join-Path $outputPath "Chiroprinter-Windows-x64.zip"
+$archive = Join-Path $outputPath "Chiroprinter-Beta-Windows-x64.zip"
 Compress-Archive -Path $package -DestinationPath $archive
 Get-FileHash -Algorithm SHA256 $archive

@@ -29,7 +29,7 @@ In **Templates**, add a label for the selected branch. Use fixed text for prefix
 
 - Built-in fields cover the item call number, barcode, title, shelving location, collection, item type, copy and serial issue, author and subject names and cutters, first word of title, series and volume, publication year, and Accelerated Reader level and points from MARC 526. Fields need corresponding data on the Koha record.
 - Use **Custom Koha field** for additional keys such as `ITEM.inventory_number`, `MARC.521.a`, or a SIP field code. The app uses the first nonempty occurrence of a custom MARC subfield. Accelerated Reader specifically uses a 526 marked Accelerated Reader or AR.
-- Optionally filter a template by a field and value, such as **LOCATION** equals a shelving location code. Blank rules offer the template for every item in the branch. **Clone** copies a template to another branch.
+- Optionally filter a template by a field and value, such as **LOCATION** equals a shelving location code. Blank rules offer the template for every item in the branch. The pencil edits a template, the copy icon clones it to another branch, and the trash icon deletes it after confirmation.
 - Arial Rounded MT Bold, Calibri, and Tahoma are listed in the font picker. Use Arial Rounded MT Bold at 11 pt with the extra Bold option off when the specification calls for Regular. Install licensed copies on the printing workstation for exact output. A preview message identifies fonts the workstation substitutes.
 
 ## Set label stock and printer
@@ -57,9 +57,9 @@ Chiroprinter prints one label per page at actual size, at the top-left of the pr
 | Ctrl+Q | Quit |
 | F1 | Show shortcuts |
 
-## Run the portable Windows x64 build
+## Run the portable Windows x64 beta
 
-Download the **Chiroprinter-Windows-x64** artifact from a successful Windows job in GitHub Actions. Extract the included ZIP, then run **Chiroprinter.exe** inside the extracted folder. Keep the DLLs and subfolders beside it. Windows still needs the driver for your chosen printer.
+Download the **Chiroprinter-Beta-Windows-x64** artifact from a successful Windows job in GitHub Actions. Extract the included ZIP, then run **Chiroprinter.exe** inside the extracted folder. Keep the DLLs and subfolders beside it. Windows still needs the driver for your chosen printer.
 
 ## Build on Windows
 

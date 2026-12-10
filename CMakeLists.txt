@@ -30,6 +30,11 @@ endif()
 
 qt_add_executable(chiroprinter WIN32 src/main.cpp src/resources.qrc)
 target_link_libraries(chiroprinter PRIVATE chiroprinter_core)
+if(WIN32)
+  enable_language(RC)
+  target_sources(chiroprinter PRIVATE share/chiroprinter.rc)
+  target_include_directories(chiroprinter PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/share")
+endif()
 
 # The tests load the real Main.qml, so they carry the resources too.
 enable_testing()

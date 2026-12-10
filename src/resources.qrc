@@ -2,6 +2,7 @@
     <qresource prefix="/">
         <file alias="Main.qml">Main.qml</file>
         <file>pencil.svg</file>
+        <file>copy.svg</file>
         <file>trash.svg</file>
         <file>gear.svg</file>
         <file alias="chiroprinter.svg">../share/chiroprinter.svg</file>
