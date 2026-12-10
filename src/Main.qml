@@ -956,7 +956,7 @@ ApplicationWindow {
                     Layout.fillWidth: true
                     Caption {
                         Layout.fillWidth: true
-                        text: qsTr("Share all branches and templates in one file. Connection, credential, and printer settings stay on this computer.")
+                        text: qsTr("Share selected branches and their templates in one file. Connection, credential, and printer settings stay on this computer.")
                     }
                     Caption {
                         Layout.fillWidth: true
@@ -968,7 +968,76 @@ ApplicationWindow {
                         Layout.alignment: Qt.AlignRight
                         Button { text: qsTr("Close"); onClicked: settingsEditor.close() }
                         Button { text: qsTr("Import…"); onClicked: importConfigDialog.open() }
-                        Button { text: qsTr("Export…"); enabled: backend.branches.length > 0; onClicked: exportConfigDialog.open() }
+                        Button {
+                            objectName: "chooseExportBranches"
+                            text: qsTr("Export…")
+                            enabled: backend.branches.length > 0
+                            onClicked: exportBranchPicker.choose()
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    Dialog {
+        id: exportBranchPicker
+        objectName: "exportBranchPicker"
+        title: qsTr("Choose branches to export")
+        width: 430
+        focus: true
+        modal: true
+        anchors.centerIn: Overlay.overlay
+        background: Panel {}
+        property var selected: []
+        function selectAll() {
+            selected = backend.branches.map(branch => branch.id)
+        }
+        function choose() {
+            selectAll()
+            open()
+        }
+        function select(id, checked) {
+            if (checked && !selected.includes(id))
+                selected = selected.concat([id])
+            else if (!checked)
+                selected = selected.filter(entry => entry !== id)
+        }
+        contentItem: ColumnLayout {
+            RowLayout {
+                Layout.fillWidth: true
+                Button { text: qsTr("Select all"); onClicked: exportBranchPicker.selectAll() }
+                Button {
+                    objectName: "clearExportBranches"
+                    text: qsTr("Clear selection")
+                    onClicked: exportBranchPicker.selected = []
+                }
+            }
+            ListView {
+                Layout.fillWidth: true
+                Layout.preferredHeight: Math.min(280, contentHeight)
+                model: backend.branches
+                clip: true
+                ScrollBar.vertical: ScrollBar {}
+                delegate: CheckBox {
+                    required property var modelData
+                    objectName: "exportBranchCheckbox"
+                    width: ListView.view.width
+                    text: modelData.name
+                    checked: exportBranchPicker.selected.includes(modelData.id)
+                    onToggled: exportBranchPicker.select(modelData.id, checked)
+                }
+            }
+            RowLayout {
+                Layout.alignment: Qt.AlignRight
+                Button { text: qsTr("Cancel"); onClicked: exportBranchPicker.close() }
+                Button {
+                    objectName: "saveSelectedBranches"
+                    text: qsTr("Export selected…")
+                    enabled: exportBranchPicker.selected.length > 0
+                    onClicked: {
+                        exportBranchPicker.close()
+                        exportConfigDialog.open()
                     }
                 }
             }
@@ -981,7 +1050,7 @@ ApplicationWindow {
         fileMode: FileDialog.SaveFile
         defaultSuffix: "json"
         nameFilters: [qsTr("Chiroprinter configuration (*.json)")]
-        onAccepted: backend.exportBranchConfig(selectedFile)
+        onAccepted: backend.exportBranchConfig(selectedFile, exportBranchPicker.selected)
     }
 
     FileDialog {

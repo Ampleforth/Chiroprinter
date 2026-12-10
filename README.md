@@ -38,7 +38,7 @@ In the **Settings** gear, select **Print settings**. Choose **Inches** or **Mill
 
 ## Share branches and templates
 
-Open the **Settings** gear, select **Share configuration**, and choose **Export…** to save a JSON file. On another workstation, open the same tab and choose **Import…**. Branches merge by name without regard to case. Identical templates are skipped, and a different template with the same name is added as an imported copy. The file contains branch names and templates, including per-template dimensions, without connection details, credentials, or global print settings.
+Open the **Settings** gear, select **Share configuration**, and choose **Export…**, and check the branches to include. All branches start selected. Choose **Export selected…** to save a JSON file. On another workstation, open the same tab and choose **Import…**. Branches merge by name without regard to case. Identical templates are skipped, and a different template with the same name is added as an imported copy. The file contains branch names and templates, including per-template dimensions, without connection details, credentials, or global print settings.
 
 ## Review and print
 

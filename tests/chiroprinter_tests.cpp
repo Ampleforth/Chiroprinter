@@ -337,7 +337,13 @@ private slots:
         label.insert("name", "Fiction");
         QVERIFY(source.saveTemplate(sourceId, label));
         const auto exportUrl = QUrl::fromLocalFile(dir.filePath("shared.json"));
-        QVERIFY(source.exportBranchConfig(exportUrl));
+        QVERIFY(source.saveBranch({{"name", "South"}}));
+        const auto omittedId = source.branches().last().toMap().value("id").toString();
+        label.insert("name", "South-only template");
+        QVERIFY(source.saveTemplate(omittedId, label));
+        QVERIFY(!source.exportBranchConfig(exportUrl, {}));
+        QVERIFY(!QFile::exists(exportUrl.toLocalFile()));
+        QVERIFY(source.exportBranchConfig(exportUrl, {sourceId}));
         QFile file(exportUrl.toLocalFile());
         QVERIFY(file.open(QIODevice::ReadOnly));
         const auto exported = file.readAll();
@@ -346,6 +352,7 @@ private slots:
         QVERIFY(!exported.contains("source-client"));
         QVERIFY(!exported.contains("127.0.0.1"));
         QVERIFY(!exported.contains("printing"));
+        QVERIFY(!exported.contains("South"));
 
         Backend destination(dir.filePath("destination.json"), nullptr, &credentials);
         QVERIFY(destination.saveBranch({{"name", "NORTH"}}));
@@ -774,6 +781,19 @@ private slots:
         QVERIFY(settingsTabs);
         QCOMPARE(settingsTabs->property("count").toInt(), 3);
         QVERIFY(settingsTabs->setProperty("currentIndex", 2));
+        press("chooseExportBranches");
+        auto *picker = window->findChild<QObject *>("exportBranchPicker");
+        QVERIFY(picker);
+        QTRY_VERIFY(picker->property("opened").toBool());
+        QCOMPARE(picker->property("selected").value<QJSValue>().toVariant().toList().size(), 1);
+        press("clearExportBranches");
+        QTRY_VERIFY(picker->property("selected").value<QJSValue>().toVariant().toList().isEmpty());
+        QQuickItem *choice = nullptr;
+        QTRY_VERIFY((choice = item(window->contentItem(), "exportBranchCheckbox")) && choice->isVisible());
+        press("exportBranchCheckbox");
+        QTRY_COMPARE(picker->property("selected").value<QJSValue>().toVariant().toList().size(), 1);
+        QVERIFY(QMetaObject::invokeMethod(picker, "close"));
+        QTRY_VERIFY(!picker->property("visible").toBool());
         QVERIFY(settingsTabs->setProperty("currentIndex", 1));
         auto *units = item(window->contentItem(), "stockUnits");
         auto *width = item(window->contentItem(), "stockWidth");

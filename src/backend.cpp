@@ -338,7 +338,7 @@ qsizetype findName(const QVariantList &entries, const QString &name) {
 
 }
 
-bool Backend::exportBranchConfig(const QUrl &url) {
+bool Backend::exportBranchConfig(const QUrl &url, const QStringList &branchIds) {
     if (QFileInfo(url.toLocalFile()) == QFileInfo(m_storagePath)) {
         report(tr("Choose a file separate from the local application settings."));
         return false;
@@ -346,10 +346,16 @@ bool Backend::exportBranchConfig(const QUrl &url) {
     QVariantList exported;
     for (const auto &entry : m_branches) {
         const auto branch = entry.toMap();
+        if (!branchIds.contains(branch.value("id").toString()))
+            continue;
         QVariantList templates;
         for (const auto &label : branch.value("templates").toList())
             templates.append(shareableTemplate(label.toMap()));
         exported.append(QVariantMap{{"name", branch.value("name")}, {"templates", templates}});
+    }
+    if (exported.isEmpty()) {
+        report(tr("Select at least one branch to export."));
+        return false;
     }
     const auto data = QJsonDocument::fromVariant(QVariantMap{{"format", "chiroprinter-branches"}, {"version", 1},
                                                              {"branches", exported}}).toJson();

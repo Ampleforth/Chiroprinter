@@ -34,7 +34,7 @@ public:
     Q_INVOKABLE bool savePrintSettings(double widthInches, double heightInches, const QString &printer, const QString &unit = QStringLiteral("in"));
     Q_INVOKABLE bool saveApiSettings(const QVariantMap &settings);
     Q_INVOKABLE bool saveSipSettings(const QVariantMap &settings);
-    Q_INVOKABLE bool exportBranchConfig(const QUrl &url);
+    Q_INVOKABLE bool exportBranchConfig(const QUrl &url, const QStringList &branchIds);
     Q_INVOKABLE bool importBranchConfig(const QUrl &url);
     Q_INVOKABLE bool saveBranch(const QVariantMap &branch);
     Q_INVOKABLE bool removeBranch(const QString &branchId);
