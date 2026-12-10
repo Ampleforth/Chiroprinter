@@ -235,6 +235,7 @@ private slots:
         QFile file(path);
         QVERIFY(file.open(QIODevice::ReadOnly));
         QVERIFY(!file.readAll().contains("test-password"));
+        file.close();
         copy.insert("name", "East fiction");
         QVERIFY(restored.saveTemplate(second, copy));
         QCOMPARE(restored.libraries()[0].toMap().value("templates").toList(), originals);
