@@ -105,14 +105,16 @@ void SipLookup::handle(QByteArray response) {
         finish({}, tr("Koha returned invalid UTF-8. Check the SIP account encoding."));
         return;
     }
-    if (fields.value("AB").toString() != m_barcode) {
-        finish({}, tr("The barcode in the Koha response does not match the scan."));
-        return;
-    }
     // Koha uses status 01 and an empty title for missing items, but can also
     // use status 01 for an existing damaged item with a title.
     if (response.mid(2, 2) == "01" && fields.value("AJ").toString().isEmpty()) {
         finish({}, tr("Koha could not find this barcode."));
+        return;
+    }
+    // Koha can normalize the scanned barcode before finding the item and
+    // returns the stored barcode. Only one item request is sent on this socket.
+    if (fields.value("AB").toString().trimmed().isEmpty()) {
+        finish({}, tr("Koha returned no item barcode. Check that the SIP account exposes field AB."));
         return;
     }
     finish(fields, {});

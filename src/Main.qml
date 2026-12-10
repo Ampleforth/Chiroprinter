@@ -2,6 +2,7 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Controls.Material
 import QtQuick.Layouts
+import QtQuick.Dialogs
 
 ApplicationWindow {
     id: win
@@ -171,13 +172,13 @@ ApplicationWindow {
     }
 
     onClosing: function(event) {
-        if (editor.opened || branchEditor.opened || sipEditor.opened || queued.length || reviewJobs.length) {
+        if (editor.opened || branchEditor.opened || sipEditor.opened || settingsEditor.opened || queued.length || reviewJobs.length) {
             event.accepted = false
             quitDialog.open()
         }
     }
 
-    Shortcut { sequence: "Ctrl+L"; enabled: !win.batchBusy && !editor.opened && !branchEditor.opened && !sipEditor.opened; onActivated: { win.stage = 0; win.goTo(0); barcode.selectAll() } }
+    Shortcut { sequence: "Ctrl+L"; enabled: !win.batchBusy && !editor.opened && !branchEditor.opened && !sipEditor.opened && !settingsEditor.opened; onActivated: { win.stage = 0; win.goTo(0); barcode.selectAll() } }
     Shortcut { sequence: "Ctrl+P"; enabled: win.mode === 1; onActivated: confirmation.printLabels() }
     Shortcut { sequence: "Ctrl+Q"; onActivated: win.close() }
     Shortcut { sequence: "F1"; onActivated: shortcuts.open() }
@@ -191,6 +192,71 @@ ApplicationWindow {
         color: Qt.tint(theme.background, Qt.alpha(theme.foreground, 0.045))
         border.color: Qt.alpha(theme.foreground, 0.16)
         radius: theme.radius
+    }
+
+    component BranchTableRow: Panel {
+        id: tableRow
+        property string branchName
+        property bool heading: false
+        signal rename()
+        signal remove()
+        implicitHeight: heading ? 38 : 52
+
+        RowLayout {
+            anchors.fill: parent
+            spacing: 0
+            Label {
+                Layout.fillWidth: true
+                Layout.leftMargin: 12
+                Layout.rightMargin: 12
+                text: tableRow.branchName
+                font.bold: tableRow.heading
+                elide: Text.ElideRight
+            }
+            Rectangle { Layout.preferredWidth: 1; Layout.fillHeight: true; color: tableRow.border.color }
+            Item {
+                Layout.preferredWidth: 136
+                Layout.fillHeight: true
+                Label {
+                    anchors.centerIn: parent
+                    visible: tableRow.heading
+                    text: qsTr("Actions")
+                    font.bold: true
+                }
+                RowLayout {
+                    anchors.fill: parent
+                    spacing: 0
+                    visible: !tableRow.heading
+                    ToolButton {
+                        id: renameBranch
+                        Layout.fillWidth: true
+                        Layout.fillHeight: true
+                        icon.source: "qrc:/pencil.svg"
+                        icon.width: 19
+                        icon.height: 19
+                        Accessible.name: qsTr("Rename branch %1").arg(tableRow.branchName)
+                        ToolTip.visible: hovered
+                        ToolTip.text: qsTr("Rename")
+                        enabled: !win.batchBusy
+                        onClicked: tableRow.rename()
+                    }
+                    Rectangle { Layout.preferredWidth: 1; Layout.fillHeight: true; color: tableRow.border.color }
+                    ToolButton {
+                        objectName: tableRow.heading ? "" : "removeBranch"
+                        Layout.fillWidth: true
+                        Layout.fillHeight: true
+                        icon.source: "qrc:/trash.svg"
+                        icon.width: 19
+                        icon.height: 19
+                        Accessible.name: qsTr("Delete branch %1").arg(tableRow.branchName)
+                        ToolTip.visible: hovered
+                        ToolTip.text: qsTr("Delete branch")
+                        enabled: !win.batchBusy
+                        onClicked: tableRow.remove()
+                    }
+                }
+            }
+        }
     }
 
     component LabelPreview: Item {
@@ -229,7 +295,17 @@ ApplicationWindow {
             Button { text: qsTr("Scan"); checked: win.mode < 2; onClicked: win.goTo(win.mode === 1 ? 1 : 0) }
             Button { text: qsTr("Templates"); checked: win.mode === 2; onClicked: win.goTo(2) }
             Button { text: qsTr("Branches"); checked: win.mode === 3; onClicked: win.goTo(3) }
-            Button { objectName: "openSipSettings"; text: qsTr("SIP settings"); enabled: !win.batchBusy; onClicked: sipEditor.edit() }
+            ToolButton {
+                objectName: "openSettings"
+                icon.source: "qrc:/gear.svg"
+                icon.width: 23
+                icon.height: 23
+                Accessible.name: qsTr("Settings")
+                ToolTip.visible: hovered
+                ToolTip.text: qsTr("Settings")
+                enabled: !win.batchBusy
+                onClicked: settingsEditor.edit()
+            }
         }
 
         RowLayout {
@@ -385,6 +461,11 @@ ApplicationWindow {
                                                             .arg(resultRow.modelData.record.AP || "—")
                                                          : qsTr("Waiting for lookup…"))
                                                 }
+                                                Caption {
+                                                    Layout.fillWidth: true
+                                                    visible: !!resultRow.modelData.record.AB && resultRow.modelData.record.AB !== resultRow.modelData.barcode
+                                                    text: qsTr("Barcode on record in Koha: %1").arg(resultRow.modelData.record.AB || "")
+                                                }
                                             }
                                             ComboBox {
                                                 objectName: "matchingTemplate"
@@ -453,7 +534,7 @@ ApplicationWindow {
                                     id: jobCard
                                     required property var modelData
                                     required property int index
-                                    property var rendered: backend.preview(modelData.label, modelData.lines)
+                                    property var rendered: backend.preview(modelData.label, modelData.lines, false)
                                     Layout.fillWidth: true
                                     implicitHeight: Math.max(288, jobContents.implicitHeight + 32)
                                     RowLayout {
@@ -498,10 +579,15 @@ ApplicationWindow {
                                                         onTextChanged: if (text !== lineEditor.modelData.text) {
                                                             const job = win.reviewJobs[jobCard.index]
                                                             job.lines[lineEditor.index].text = text
-                                                            jobCard.rendered = backend.preview(job.label, job.lines)
+                                                            jobCard.rendered = backend.preview(job.label, job.lines, false)
                                                         }
                                                     }
                                                 }
+                                            }
+                                            Caption {
+                                                Layout.fillWidth: true
+                                                visible: jobCard.rendered.missingFonts.length > 0
+                                                text: qsTr("Using substitute fonts for: %1").arg(jobCard.rendered.missingFonts.join(", "))
                                             }
                                             Caption {
                                                 Layout.fillWidth: true
@@ -594,34 +680,26 @@ ApplicationWindow {
                             Item { Layout.fillWidth: true }
                             Button { text: qsTr("Add branch"); onClicked: branchEditor.edit({}) }
                         }
-                        Caption { Layout.fillWidth: true; text: qsTr("Each branch has its own templates. All branches use the shared Koha connection in SIP settings.") }
+                        Caption { Layout.fillWidth: true; text: qsTr("Each branch has its own templates. All branches use the shared Koha connection.") }
+                        BranchTableRow {
+                            Layout.fillWidth: true
+                            Layout.rightMargin: 12
+                            heading: true
+                            branchName: qsTr("Branch")
+                        }
                         ListView {
                             Layout.fillWidth: true
                             Layout.fillHeight: true
                             clip: true
                             model: backend.branches
-                            delegate: RowLayout {
-                                id: branchRow
+                            delegate: BranchTableRow {
                                 required property var modelData
                                 width: ListView.view.width - 12
-                                ColumnLayout {
-                                    Layout.fillWidth: true
-                                    Label { text: branchRow.modelData.name; font.bold: true }
-                                }
-                                Button {
-                                    text: qsTr("Rename")
-                                    enabled: !backend.busy
-                                    onClicked: branchEditor.edit(branchRow.modelData)
-                                }
-                                Button {
-                                    objectName: "removeBranch"
-                                    text: qsTr("Delete…")
-                                    Accessible.name: qsTr("Delete branch %1").arg(branchRow.modelData.name)
-                                    enabled: !win.batchBusy
-                                    onClicked: {
-                                        deleteBranchDialog.branch = branchRow.modelData
-                                        deleteBranchDialog.open()
-                                    }
+                                branchName: modelData.name
+                                onRename: branchEditor.edit(modelData)
+                                onRemove: {
+                                    deleteBranchDialog.branch = modelData
+                                    deleteBranchDialog.open()
                                 }
                             }
                             ScrollBar.vertical: ScrollBar {}
@@ -631,6 +709,11 @@ ApplicationWindow {
             }
         }
         Caption { Layout.fillWidth: true; text: win.batchNote || (win.batchBusy ? "" : backend.status); visible: text.length > 0 }
+    }
+
+    function fieldKey(text) {
+        const key = text.trim()
+        return key.includes(".") ? key : key.toUpperCase()
     }
 
     function fieldName(code) {
@@ -643,6 +726,24 @@ ApplicationWindow {
         case "CR": return qsTr("Collection (CR)")
         case "CK": return qsTr("Media type (CK)")
         case "CS": return qsTr("Call number (CS)")
+        case "LOCATION": return qsTr("Shelving location")
+        case "TYPE": return qsTr("Item type")
+        case "AUTHOR": return qsTr("Author")
+        case "AUTHOR.last": return qsTr("Author last name")
+        case "AUTHOR.first": return qsTr("Author first name")
+        case "AUTHOR.initial": return qsTr("Author first initial")
+        case "AUTHOR.cutter": return qsTr("Author cutter (3 letters)")
+        case "SUBJECT": return qsTr("Biography subject")
+        case "SUBJECT.last": return qsTr("Subject last name")
+        case "SUBJECT.cutter": return qsTr("Subject cutter (3 letters)")
+        case "TITLE.first": return qsTr("First word of title")
+        case "SERIES": return qsTr("Series title")
+        case "SERIES.volume": return qsTr("Series volume")
+        case "YEAR": return qsTr("Publication year")
+        case "COPY": return qsTr("Copy number")
+        case "ISSUE": return qsTr("Serial issue")
+        case "AR.level": return qsTr("Accelerated Reader level")
+        case "AR.points": return qsTr("Accelerated Reader points")
         default: return code
         }
     }
@@ -683,6 +784,157 @@ ApplicationWindow {
     }
 
     EditorDialog {
+        id: settingsEditor
+        objectName: "settingsEditor"
+        title: qsTr("Settings")
+        width: 570
+        function edit() {
+            settingsTabs.currentIndex = 0
+            apiEditor.load()
+            printEditor.load()
+            open()
+        }
+        contentItem: ColumnLayout {
+            TabBar {
+                id: settingsTabs
+                objectName: "settingsTabs"
+                Layout.fillWidth: true
+                TabButton { text: qsTr("Koha API") }
+                TabButton { text: qsTr("Print settings") }
+                TabButton { text: qsTr("Share configuration") }
+            }
+            StackLayout {
+                Layout.fillWidth: true
+                currentIndex: settingsTabs.currentIndex
+                ColumnLayout {
+                    id: apiEditor
+                    function load() {
+                        const settings = backend.sipSettings
+                        apiUrl.text = settings.url || ""
+                        apiClient.text = settings.clientId || ""
+                        apiSecret.clear()
+                    }
+                    function save() {
+                        if (backend.saveApiSettings({url: apiUrl.text, clientId: apiClient.text, secret: apiSecret.text})) {
+                            apiSecret.clear()
+                            settingsEditor.close()
+                        }
+                    }
+                    ColumnLayout {
+                        Layout.fillWidth: true
+                        Caption { Layout.fillWidth: true; text: qsTr("Enter the staff interface URL and the client ID and secret from Koha’s API keys page.") }
+                        GridLayout {
+                            columns: 2
+                            Layout.fillWidth: true
+                            Label { text: qsTr("Koha staff URL") }
+                            TextField { id: apiUrl; Layout.fillWidth: true; Accessible.name: qsTr("Koha staff URL") }
+                            Label { text: qsTr("Client ID") }
+                            TextField { id: apiClient; Layout.fillWidth: true; Accessible.name: qsTr("Client ID") }
+                            Label { text: qsTr("Client secret") }
+                            TextField { id: apiSecret; Layout.fillWidth: true; echoMode: TextInput.Password; Accessible.name: qsTr("Client secret") }
+                        }
+                        Caption { Layout.fillWidth: true; text: qsTr("The client secret is saved in your system credential store. Leave it blank to keep the saved secret.") }
+                        Caption { Layout.fillWidth: true; text: backend.status }
+                        RowLayout {
+                            Layout.fillWidth: true
+                            Button {
+                                objectName: "openSipSettings"
+                                text: qsTr("SIP settings")
+                                onClicked: { apiSecret.clear(); settingsEditor.close(); sipEditor.edit() }
+                            }
+                            Item { Layout.fillWidth: true }
+                            Button { text: qsTr("Cancel"); onClicked: { apiSecret.clear(); settingsEditor.close() } }
+                            Button { text: qsTr("Save API settings"); onClicked: apiEditor.save() }
+                        }
+                    }
+                }
+                ColumnLayout {
+                    id: printEditor
+                    function load() {
+                        const settings = backend.printSettings
+                        stockWidth.text = String(settings.widthInches)
+                        stockHeight.text = String(settings.heightInches)
+                        const names = Array.from(backend.printerNames())
+                        if (settings.printer && !names.includes(settings.printer))
+                            names.push(settings.printer)
+                        stockPrinter.model = [{name: qsTr("System default"), value: ""}].concat(
+                            names.map(name => ({name: name, value: name})))
+                        stockPrinter.currentIndex = Math.max(0, stockPrinter.indexOfValue(settings.printer))
+                    }
+                    ColumnLayout {
+                        Layout.fillWidth: true
+                        Caption { Layout.fillWidth: true; text: qsTr("These dimensions are the starting size for new templates.") }
+                        GridLayout {
+                            columns: 2
+                            Layout.fillWidth: true
+                            Label { text: qsTr("Label width (inches)") }
+                            TextField { id: stockWidth; Layout.fillWidth: true; Accessible.name: qsTr("Label width (inches)") }
+                            Label { text: qsTr("Label height (inches)") }
+                            TextField { id: stockHeight; Layout.fillWidth: true; Accessible.name: qsTr("Label height (inches)") }
+                            Label { text: qsTr("Preferred printer") }
+                            ComboBox {
+                                id: stockPrinter
+                                Layout.fillWidth: true
+                                textRole: "name"
+                                valueRole: "value"
+                                Accessible.name: qsTr("Preferred printer")
+                            }
+                        }
+                        Caption { Layout.fillWidth: true; text: qsTr("The preferred printer opens preselected in the system print dialog.") }
+                        Caption { Layout.fillWidth: true; text: backend.status }
+                        RowLayout {
+                            Layout.alignment: Qt.AlignRight
+                            Button { text: qsTr("Cancel"); onClicked: settingsEditor.close() }
+                            Button {
+                                text: qsTr("Save print settings")
+                                onClicked: if (backend.savePrintSettings(Number(stockWidth.text), Number(stockHeight.text), stockPrinter.currentValue))
+                                    settingsEditor.close()
+                            }
+                        }
+                    }
+                }
+                ColumnLayout {
+                    Layout.fillWidth: true
+                    Caption {
+                        Layout.fillWidth: true
+                        text: qsTr("Share all branches and templates in one file. Connection, credential, and printer settings stay on this computer.")
+                    }
+                    Caption {
+                        Layout.fillWidth: true
+                        text: qsTr("Import merges branches by name and keeps both versions when templates differ.")
+                    }
+                    Caption { Layout.fillWidth: true; text: backend.status }
+                    Item { Layout.fillHeight: true }
+                    RowLayout {
+                        Layout.alignment: Qt.AlignRight
+                        Button { text: qsTr("Close"); onClicked: settingsEditor.close() }
+                        Button { text: qsTr("Import…"); onClicked: importConfigDialog.open() }
+                        Button { text: qsTr("Export…"); enabled: backend.branches.length > 0; onClicked: exportConfigDialog.open() }
+                    }
+                }
+            }
+        }
+    }
+
+    FileDialog {
+        id: exportConfigDialog
+        title: qsTr("Export branches and templates")
+        fileMode: FileDialog.SaveFile
+        defaultSuffix: "json"
+        nameFilters: [qsTr("Chiroprinter configuration (*.json)")]
+        onAccepted: backend.exportBranchConfig(selectedFile)
+    }
+
+    FileDialog {
+        id: importConfigDialog
+        title: qsTr("Import branches and templates")
+        fileMode: FileDialog.OpenFile
+        nameFilters: [qsTr("Chiroprinter configuration (*.json)")]
+        onAccepted: if (backend.importBranchConfig(selectedFile) && !win.branchId && backend.branches.length)
+            win.selectBranch(backend.branches[0].id)
+    }
+
+    EditorDialog {
         id: sipEditor
         objectName: "sipEditor"
         title: qsTr("Shared Koha connection")
@@ -710,7 +962,7 @@ ApplicationWindow {
             }
         }
         contentItem: ColumnLayout {
-            Caption { Layout.fillWidth: true; text: qsTr("All branches use this connection. The SIP password is kept for this session.") }
+            Caption { Layout.fillWidth: true; text: qsTr("All branches use this connection. The SIP password is saved in your system credential store.") }
             GridLayout {
                 columns: 2
                 Layout.fillWidth: true
@@ -728,7 +980,7 @@ ApplicationWindow {
             }
             CheckBox { id: tls; text: qsTr("Use TLS") }
             CheckBox { id: checksum; text: qsTr("Use SIP checksums") }
-            Caption { Layout.fillWidth: true; text: qsTr("Use TLS when the SIP endpoint supports it. With the same account, a blank password keeps the current session password.") }
+            Caption { Layout.fillWidth: true; text: qsTr("Use TLS when the SIP endpoint supports it. Leave the password blank to keep the saved password for this account.") }
             Caption { Layout.fillWidth: true; text: backend.status }
             RowLayout {
                 Layout.alignment: Qt.AlignRight
@@ -748,14 +1000,20 @@ ApplicationWindow {
         property var sampleLines: []
         readonly property var sampleRecord: Object.keys(backend.item).length ? backend.item
             : ({CS: "027.4794 ORL 2018", AJ: "The Branch Book", AB: "100012345", AQ: "MAIN", AP: "MAIN",
-                BG: "MAIN", CR: "NONFICTION", CK: "001", ZL: "STACKS"})
+                BG: "MAIN", CR: "NONFICTION", CK: "001", ZL: "STACKS", LOCATION: "STACKS", TYPE: "BOOK",
+                AUTHOR: "Garcia, Elena", "AUTHOR.last": "Garcia", "AUTHOR.first": "Elena", "AUTHOR.initial": "E", "AUTHOR.cutter": "GAR",
+                SUBJECT: "Jones, Isabel", "SUBJECT.last": "Jones", "SUBJECT.cutter": "JON",
+                "TITLE.first": "The", SERIES: "Library Stories", "SERIES.volume": "2", YEAR: "2018",
+                COPY: "1", ISSUE: "3", "AR.level": "4.2", "AR.points": "1"})
         readonly property var labelDraft: ({
             id: draftId, name: templateName.text.trim(), width: Number(labelWidth.text), height: Number(labelHeight.text),
-            centered: centered.checked, matchCode: matchCode.text.trim().toUpperCase(), matchValue: matchValue.text.trim(),
+            centered: centered.checked, matchCode: win.fieldKey(matchCode.text), matchValue: matchValue.text.trim(),
             lines: sampleLines
         })
-        readonly property var rendered: backend.preview(labelDraft, backend.resolve(labelDraft, sampleRecord))
-        readonly property var choices: ["", "CS", "AB", "AJ", "BG", "CR", "CK"]
+        readonly property var rendered: backend.preview(labelDraft, backend.resolve(labelDraft, sampleRecord), true)
+        readonly property var choices: ["", "CS", "AB", "AJ", "AUTHOR", "AUTHOR.last", "AUTHOR.first", "AUTHOR.initial",
+            "AUTHOR.cutter", "SUBJECT", "SUBJECT.last", "SUBJECT.cutter", "TITLE.first", "SERIES", "SERIES.volume", "YEAR",
+            "LOCATION", "CR", "TYPE", "COPY", "ISSUE", "AR.level", "AR.points", "BG", "CK"]
         function edit(label) {
             draftId = label.id
             templateName.text = label.name
@@ -766,7 +1024,7 @@ ApplicationWindow {
             matchValue.text = label.matchValue
             builderRows.clear()
             for (const line of label.lines)
-                builderRows.append(line)
+                builderRows.append(Object.assign({prefix: "", uppercase: false}, line))
             refresh()
             open()
             templateName.forceActiveFocus()
@@ -776,7 +1034,7 @@ ApplicationWindow {
             for (let i = 0; i < builderRows.count; ++i) {
                 const line = builderRows.get(i)
                 collected.push({code: line.code, value: line.value, points: line.points, font: line.font,
-                                bold: line.bold, split: line.split})
+                                bold: line.bold, split: line.split, prefix: line.prefix, uppercase: line.uppercase})
             }
             sampleLines = collected
         }
@@ -787,7 +1045,7 @@ ApplicationWindow {
             }
         }
         function addLine() {
-            builderRows.append({code: "", value: "", font: backend.newTemplate().lines[0].font, points: 10, bold: false, split: false})
+            builderRows.append({code: "", value: "", font: backend.newTemplate().lines[0].font, points: 10, bold: false, split: false, prefix: "", uppercase: false})
             refresh()
             fields.positionViewAtEnd()
         }
@@ -806,8 +1064,8 @@ ApplicationWindow {
             }
             RowLayout {
                 Layout.fillWidth: true
-                Label { text: qsTr("Match only when SIP field") }
-                TextField { id: matchCode; Layout.preferredWidth: 84; maximumLength: 2; placeholderText: "AQ"; Accessible.name: qsTr("Match SIP field") }
+                Label { text: qsTr("Match only when Koha field") }
+                TextField { id: matchCode; Layout.preferredWidth: 84; maximumLength: 48; placeholderText: "LOCATION"; Accessible.name: qsTr("Match Koha field") }
                 Label { text: qsTr("equals") }
                 TextField { id: matchValue; Layout.preferredWidth: 145; placeholderText: "MAIN"; Accessible.name: qsTr("Match value") }
                 Caption { Layout.fillWidth: true; text: qsTr("Leave both blank to offer this template for every item in the selected branch.") }
@@ -844,8 +1102,17 @@ ApplicationWindow {
                                 required property real points
                                 required property bool bold
                                 required property bool split
+                                required property string prefix
+                                required property bool uppercase
                                 width: ListView.view.width - 12
                                 height: lineContents.implicitHeight + 16
+                                Rectangle {
+                                    anchors.left: parent.left
+                                    anchors.top: parent.top
+                                    anchors.bottom: parent.bottom
+                                    width: 4
+                                    color: backend.fieldColors[builderLine.index % backend.fieldColors.length]
+                                }
                                 ColumnLayout {
                                     id: lineContents
                                     anchors.fill: parent
@@ -854,7 +1121,7 @@ ApplicationWindow {
                                     RowLayout {
                                         ComboBox {
                                             Layout.preferredWidth: 192
-                                            model: editor.choices.map(code => code ? win.fieldName(code) : qsTr("Fixed text")).concat([qsTr("Custom SIP field")])
+                                            model: editor.choices.map(code => code ? win.fieldName(code) : qsTr("Fixed text")).concat([qsTr("Custom Koha field")])
                                             currentIndex: editor.choices.includes(builderLine.code) ? editor.choices.indexOf(builderLine.code) : editor.choices.length
                                             onActivated: editor.update(builderLine.index, "code", currentIndex === editor.choices.length ? "ZZ" : editor.choices[currentIndex])
                                         }
@@ -862,9 +1129,9 @@ ApplicationWindow {
                                             Layout.fillWidth: true
                                             visible: !editor.choices.includes(builderLine.code)
                                             text: builderLine.code
-                                            maximumLength: 2
-                                            Accessible.name: qsTr("Custom SIP field")
-                                            onTextEdited: if (text.trim().length === 2) editor.update(builderLine.index, "code", text.toUpperCase())
+                                            maximumLength: 48
+                                            Accessible.name: qsTr("Custom Koha field")
+                                            onEditingFinished: if (text.trim().length) editor.update(builderLine.index, "code", win.fieldKey(text))
                                         }
                                         TextField {
                                             Layout.fillWidth: true
@@ -907,6 +1174,22 @@ ApplicationWindow {
                                         }
                                     }
                                     RowLayout {
+                                        TextField {
+                                            Layout.fillWidth: true
+                                            visible: !!builderLine.code
+                                            placeholderText: qsTr("Optional prefix")
+                                            Accessible.name: qsTr("Optional prefix")
+                                            maximumLength: 80
+                                            text: builderLine.prefix
+                                            onTextEdited: editor.update(builderLine.index, "prefix", text)
+                                        }
+                                        CheckBox {
+                                            text: qsTr("Uppercase")
+                                            checked: builderLine.uppercase
+                                            onToggled: editor.update(builderLine.index, "uppercase", checked)
+                                        }
+                                    }
+                                    RowLayout {
                                         Button {
                                             text: qsTr("Move up")
                                             enabled: builderLine.index > 0
@@ -937,6 +1220,11 @@ ApplicationWindow {
                         Label { text: qsTr("Label preview"); font.bold: true }
                         Caption { Layout.fillWidth: true; text: Object.keys(backend.item).length ? qsTr("Scanned item") : qsTr("Sample item") }
                         LabelPreview { Layout.fillWidth: true; Layout.fillHeight: true; rendered: editor.rendered }
+                        Caption {
+                            Layout.fillWidth: true
+                            visible: editor.rendered.missingFonts.length > 0
+                            text: qsTr("Using substitute fonts for: %1").arg(editor.rendered.missingFonts.join(", "))
+                        }
                         Caption { Layout.fillWidth: true; visible: !editor.rendered.fits; text: qsTr("Check that the text fits and the dimensions are valid.") }
                     }
                 }

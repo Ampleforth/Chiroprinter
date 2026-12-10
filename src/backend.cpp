@@ -1,8 +1,11 @@
 #include "backend.h"
 #include "siplookup.h"
+#include "credentials.h"
+#include "kohaapi.h"
 
 #include <QBuffer>
 #include <QDir>
+#include <QCryptographicHash>
 #include <QFileInfo>
 #include <QFontDatabase>
 #include <QImage>
@@ -10,6 +13,7 @@
 #include <QPainter>
 #include <QPrintDialog>
 #include <QPrinter>
+#include <QPrinterInfo>
 #include <QRegularExpression>
 #include <QSaveFile>
 #include <QStandardPaths>
@@ -17,6 +21,8 @@
 
 namespace {
 constexpr int pixelsPerMm = 12;
+const QStringList draculaFields{"#8be9fd", "#ff79c6", "#50fa7b", "#bd93f9",
+                                "#ffb86c", "#f1fa8c", "#ff5555", "#f8f8f2"};
 
 QString id() {
     return QUuid::createUuid().toString(QUuid::WithoutBraces);
@@ -31,13 +37,25 @@ qsizetype findId(const QVariantList &list, const QString &key) {
 }
 
 bool validField(const QString &field) {
-    static const QRegularExpression code("^[A-Z0-9]{2}$");
+    static const QRegularExpression code("^(?:[A-Z0-9]{2,24}|[A-Z]+(?:\\.[A-Za-z0-9_]+)+)$");
     return code.match(field).hasMatch();
 }
 
 bool safeValue(const QString &value) {
     return value.size() <= 1024 && !value.contains('|') && !value.contains('\r')
            && !value.contains('\n') && !value.contains(QChar::Null);
+}
+
+QString accountKey(const QVariantMap &settings) {
+    QVariantList parts;
+    if (settings.value("mode") == "api") {
+        parts = {"api", settings.value("url"), settings.value("clientId")};
+    } else {
+        for (const auto *key : {"host", "port", "institution", "username", "tls"})
+            parts.append(settings.value(key));
+    }
+    return QString::fromLatin1(QCryptographicHash::hash(QJsonDocument::fromVariant(parts).toJson(QJsonDocument::Compact),
+                                                       QCryptographicHash::Sha256).toHex());
 }
 
 QSizeF dimensions(const QVariantMap &label) {
@@ -51,12 +69,12 @@ struct RenderedLabel {
     bool fits = false;
 };
 
-RenderedLabel render(const QVariantMap &label, const QVariantList &lines) {
+RenderedLabel render(const QVariantMap &label, const QVariantList &lines, bool colorFields = false) {
     const auto size = dimensions(label);
     if (!size.isValid() || lines.isEmpty())
         return {};
     QImage image(qRound(size.width() * pixelsPerMm), qRound(size.height() * pixelsPerMm), QImage::Format_RGB32);
-    image.fill(Qt::white);
+    image.fill(colorFields ? QColor("#282a36") : QColor(Qt::white));
     QPainter painter(&image);
     painter.setRenderHint(QPainter::TextAntialiasing);
     painter.setPen(Qt::black);
@@ -65,8 +83,10 @@ RenderedLabel render(const QVariantMap &label, const QVariantList &lines) {
     int y = margin;
     bool fits = true;
     painter.setClipRect(QRect(margin, margin, width, image.height() - margin * 2));
-    for (const auto &entry : lines) {
-        const auto line = entry.toMap();
+    for (qsizetype index = 0; index < lines.size(); ++index) {
+        const auto line = lines.at(index).toMap();
+        if (colorFields)
+            painter.setPen(QColor(draculaFields.at(index % draculaFields.size())));
         const auto value = line.value("text").toString();
         if (value.isEmpty())
             continue;
@@ -87,9 +107,11 @@ RenderedLabel render(const QVariantMap &label, const QVariantList &lines) {
 }
 }
 
-Backend::Backend(const QString &storagePath, QObject *parent)
+Backend::Backend(const QString &storagePath, QObject *parent, CredentialStore *credentials)
     : QObject(parent), m_storagePath(storagePath.isEmpty()
-          ? QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation) + "/libraries.json" : storagePath) {
+          ? QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation) + "/libraries.json" : storagePath),
+      m_credentials(credentials ? *credentials : systemCredentials()), m_api(new KohaApi(this)) {
+    connect(m_api, &KohaApi::finished, this, &Backend::completeLookup);
     QFile file(m_storagePath);
     if (!file.exists())
         return;
@@ -99,6 +121,9 @@ Backend::Backend(const QString &storagePath, QObject *parent)
             const auto settings = config.toVariant().toMap();
             m_branches = settings.value("branches").toList();
             m_sipSettings = settings.value("sip").toMap();
+            const auto printing = settings.value("printing").toMap();
+            for (auto it = printing.cbegin(); it != printing.cend(); ++it)
+                m_printSettings.insert(it.key(), it.value());
             return;
         }
         if (config.isArray()) {
@@ -122,7 +147,17 @@ Backend::Backend(const QString &storagePath, QObject *parent)
 }
 
 QStringList Backend::fonts() const {
-    return QFontDatabase::families();
+    auto families = QFontDatabase::families();
+    for (const auto &family : {QString("Arial Rounded MT Bold"), QString("Calibri"), QString("Tahoma")}) {
+        if (!families.contains(family, Qt::CaseInsensitive))
+            families.append(family);
+    }
+    families.sort(Qt::CaseInsensitive);
+    return families;
+}
+
+QStringList Backend::fieldColors() const {
+    return draculaFields;
 }
 
 void Backend::report(const QString &message) {
@@ -130,23 +165,87 @@ void Backend::report(const QString &message) {
     emit statusChanged();
 }
 
-bool Backend::commit(const QVariantList &branches, const QVariantMap &sipSettings) {
+bool Backend::commit(const QVariantList &branches, const QVariantMap &sipSettings, const QVariantMap &printSettings) {
     QDir dir = QFileInfo(m_storagePath).absoluteDir();
     QSaveFile file(m_storagePath);
     file.setDirectWriteFallback(false);
-    const auto data = QJsonDocument::fromVariant(QVariantMap{{"branches", branches}, {"sip", sipSettings}}).toJson();
+    const auto data = QJsonDocument::fromVariant(QVariantMap{{"branches", branches}, {"sip", sipSettings}, {"printing", printSettings}}).toJson();
     if (!dir.mkpath(".") || !file.open(QIODevice::WriteOnly) || file.write(data) != data.size() || !file.commit()) {
         report(tr("Could not save settings: %1").arg(file.errorString()));
         return false;
     }
     const bool changedBranches = m_branches != branches;
     const bool changedSip = m_sipSettings != sipSettings;
+    const bool changedPrint = m_printSettings != printSettings;
     m_branches = branches;
     m_sipSettings = sipSettings;
+    m_printSettings = printSettings;
     if (changedBranches)
         emit branchesChanged();
     if (changedSip)
         emit sipSettingsChanged();
+    if (changedPrint)
+        emit printSettingsChanged();
+    return true;
+}
+
+bool Backend::busy() const {
+    return m_lookup || m_api->busy();
+}
+
+QStringList Backend::printerNames() const {
+    return QPrinterInfo::availablePrinterNames();
+}
+
+bool Backend::savePrintSettings(double widthInches, double heightInches, const QString &printer) {
+    if (!dimensions({{"width", widthInches * 25.4}, {"height", heightInches * 25.4}}).isValid()) {
+        report(tr("Enter label dimensions between 8 and 150 mm (about 0.32 to 5.90 inches)."));
+        return false;
+    }
+    if (!printer.isEmpty() && !printerNames().contains(printer)) {
+        report(tr("The selected printer is unavailable. Choose another printer or the system default."));
+        return false;
+    }
+    if (!commit(m_branches, m_sipSettings, {{"widthInches", widthInches}, {"heightInches", heightInches}, {"printer", printer}}))
+        return false;
+    report(tr("Print settings saved."));
+    return true;
+}
+
+bool Backend::saveApiSettings(const QVariantMap &settings) {
+    auto url = QUrl(settings.value("url").toString().trimmed(), QUrl::StrictMode);
+    const auto clientId = settings.value("clientId").toString().trimmed();
+    const auto secret = settings.value("secret").toString();
+    const bool loopback = url.host() == "localhost" || url.host() == "127.0.0.1" || url.host() == "::1";
+    if (!url.isValid() || url.host().isEmpty() || !url.userInfo().isEmpty() || url.hasQuery() || url.hasFragment()
+        || (url.scheme() != "https" && !(loopback && url.scheme() == "http"))
+        || clientId.isEmpty() || clientId.size() > 1024 || secret.size() > 1024) {
+        report(tr("Enter the Koha staff HTTPS URL and API client ID."));
+        return false;
+    }
+    auto path = url.path();
+    while (path.endsWith('/'))
+        path.chop(1);
+    if (path.endsWith("/api/v1"))
+        path.chop(7);
+    url.setPath(path);
+    const QVariantMap api = {{"mode", "api"}, {"url", url.toString(QUrl::FullyEncoded)}, {"clientId", clientId}};
+    const auto key = accountKey(api);
+    const auto previous = secret.isEmpty() ? m_credentials.read(key) : std::nullopt;
+    if (secret.isEmpty() && !previous) {
+        report(tr("Enter the Koha API client secret."));
+        return false;
+    }
+    if (!previous && !m_credentials.write(key, secret)) {
+        report(tr("Could not save the API secret. Unlock your system credential store and try again."));
+        return false;
+    }
+    if (!commit(m_branches, api, m_printSettings))
+        return false;
+    m_api->invalidateToken();
+    m_password = previous.value_or(secret);
+    m_passwordSet = true;
+    report(tr("Koha API settings saved."));
     return true;
 }
 
@@ -163,15 +262,131 @@ bool Backend::saveSipSettings(const QVariantMap &settings) {
     }
     const QVariantMap sip = {{"host", host}, {"port", port}, {"institution", institution}, {"username", username},
                              {"tls", settings.value("tls").toBool()}, {"checksum", settings.value("checksum").toBool()}};
-    const bool sameAccount = sip.value("host") == m_sipSettings.value("host")
-        && sip.value("port") == m_sipSettings.value("port") && sip.value("username") == m_sipSettings.value("username")
-        && sip.value("institution") == m_sipSettings.value("institution");
-    if (!commit(m_branches, sip))
+    const auto key = accountKey(sip);
+    const auto previous = password.isEmpty() ? m_credentials.read(key) : std::nullopt;
+    if (!previous && !m_credentials.write(key, password)) {
+        report(tr("Could not save the SIP password. Unlock your system credential store and try again."));
         return false;
-    if (!password.isEmpty() || !sameAccount || !m_passwordSet)
-        m_password = password;
+    }
+    if (!commit(m_branches, sip, m_printSettings))
+        return false;
+    m_password = previous.value_or(password);
     m_passwordSet = true;
     report(tr("SIP settings saved."));
+    return true;
+}
+
+namespace {
+
+QVariantMap shareableTemplate(const QVariantMap &label) {
+    QVariantMap result{{"width", label.value("width").toDouble()}, {"height", label.value("height").toDouble()},
+                       {"centered", label.value("centered").toBool()}};
+    for (const auto *key : {"name", "matchCode", "matchValue"})
+        result.insert(key, label.value(key).toString());
+    QVariantList lines;
+    for (const auto &entry : label.value("lines").toList()) {
+        const auto source = entry.toMap();
+        QVariantMap line{{"points", source.value("points").toDouble()}};
+        for (const auto *key : {"code", "value", "font", "prefix"})
+            line.insert(key, source.value(key).toString());
+        for (const auto *key : {"bold", "split", "uppercase"})
+            line.insert(key, source.value(key).toBool());
+        lines.append(line);
+    }
+    result.insert("lines", lines);
+    return result;
+}
+
+qsizetype findName(const QVariantList &entries, const QString &name) {
+    for (qsizetype index = 0; index < entries.size(); ++index) {
+        if (entries.at(index).toMap().value("name").toString().compare(name, Qt::CaseInsensitive) == 0)
+            return index;
+    }
+    return -1;
+}
+
+}
+
+bool Backend::exportBranchConfig(const QUrl &url) {
+    if (QFileInfo(url.toLocalFile()) == QFileInfo(m_storagePath)) {
+        report(tr("Choose a file separate from the local application settings."));
+        return false;
+    }
+    QVariantList exported;
+    for (const auto &entry : m_branches) {
+        const auto branch = entry.toMap();
+        QVariantList templates;
+        for (const auto &label : branch.value("templates").toList())
+            templates.append(shareableTemplate(label.toMap()));
+        exported.append(QVariantMap{{"name", branch.value("name")}, {"templates", templates}});
+    }
+    const auto data = QJsonDocument::fromVariant(QVariantMap{{"format", "chiroprinter-branches"}, {"version", 1},
+                                                             {"branches", exported}}).toJson();
+    QSaveFile file(url.toLocalFile());
+    file.setDirectWriteFallback(false);
+    if (!url.isLocalFile() || !file.open(QIODevice::WriteOnly) || file.write(data) != data.size() || !file.commit()) {
+        report(tr("Could not export branches and templates."));
+        return false;
+    }
+    report(tr("Branches and templates exported."));
+    return true;
+}
+
+bool Backend::importBranchConfig(const QUrl &url) {
+    QFile file(url.toLocalFile());
+    if (busy() || !url.isLocalFile() || !file.open(QIODevice::ReadOnly) || file.size() > 8 * 1024 * 1024) {
+        report(tr("Could not read the branch configuration file. It must be a local file under 8 MB."));
+        return false;
+    }
+    const auto document = QJsonDocument::fromJson(file.readAll()).toVariant().toMap();
+    if (document.value("format").toString() != "chiroprinter-branches" || document.value("version").toInt() != 1
+        || document.value("branches").metaType().id() != QMetaType::QVariantList) {
+        report(tr("This is not a supported Chiroprinter branch configuration file."));
+        return false;
+    }
+    auto branches = m_branches;
+    for (const auto &entry : document.value("branches").toList()) {
+        const auto incoming = entry.toMap();
+        const auto name = incoming.value("name").toString().trimmed();
+        if (name.isEmpty() || incoming.value("templates").metaType().id() != QMetaType::QVariantList) {
+            report(tr("The file contains an invalid branch."));
+            return false;
+        }
+        auto index = findName(branches, name);
+        if (index < 0) {
+            index = branches.size();
+            branches.append(QVariantMap{{"name", name}, {"id", id()}, {"templates", QVariantList{}}});
+        }
+        auto branch = branches.at(index).toMap();
+        auto templates = branch.value("templates").toList();
+        for (const auto &entry : incoming.value("templates").toList()) {
+            auto label = shareableTemplate(entry.toMap());
+            const auto error = validateTemplate(label);
+            if (!error.isEmpty()) {
+                report(tr("Invalid template in branch %1: %2").arg(name, error));
+                return false;
+            }
+            const auto base = label.value("name").toString().trimmed();
+            label.insert("name", base);
+            for (int copy = 0;; ++copy) {
+                if (copy > 0)
+                    label.insert("name", copy == 1 ? tr("%1 (imported)").arg(base) : tr("%1 (imported %2)").arg(base).arg(copy));
+                const auto existing = findName(templates, label.value("name").toString());
+                if (existing < 0) {
+                    label.insert("id", id());
+                    templates.append(label);
+                    break;
+                }
+                if (shareableTemplate(templates.at(existing).toMap()) == label)
+                    break;
+            }
+        }
+        branch.insert("templates", templates);
+        branches[index] = branch;
+    }
+    if (!commit(branches, m_sipSettings, m_printSettings))
+        return false;
+    report(tr("Branches and templates imported."));
     return true;
 }
 
@@ -190,7 +405,7 @@ bool Backend::saveBranch(const QVariantMap &branch) {
         entry.insert("name", name);
         branches[index] = entry;
     }
-    if (!commit(branches, m_sipSettings))
+    if (!commit(branches, m_sipSettings, m_printSettings))
         return false;
     report(tr("Branch saved."));
     return true;
@@ -202,17 +417,38 @@ bool Backend::removeBranch(const QString &branchId) {
     if (index < 0 || busy())
         return false;
     branches.removeAt(index);
-    if (!commit(branches, m_sipSettings))
+    if (!commit(branches, m_sipSettings, m_printSettings))
         return false;
     report(tr("Branch deleted."));
     return true;
 }
 
 QVariantMap Backend::newTemplate() const {
-    return {{"id", ""}, {"name", ""}, {"width", 25.4}, {"height", 38.1}, {"centered", false},
+    return {{"id", ""}, {"name", ""}, {"width", m_printSettings.value("widthInches").toDouble() * 25.4},
+            {"height", m_printSettings.value("heightInches").toDouble() * 25.4}, {"centered", false},
             {"matchCode", ""}, {"matchValue", ""},
             {"lines", QVariantList{QVariantMap{{"code", "CS"}, {"value", ""}, {"font", QFontDatabase::systemFont(QFontDatabase::GeneralFont).family()},
                                                {"points", 10}, {"bold", false}, {"split", true}}}}};
+}
+
+QString Backend::validateTemplate(const QVariantMap &label) const {
+    const auto lines = label.value("lines").toList();
+    if (label.value("name").toString().trimmed().isEmpty() || !dimensions(label).isValid() || lines.isEmpty()) {
+        return tr("Enter a template name, dimensions from 8 to 150 mm, and at least one line.");
+    }
+    const QString matchCode = label.value("matchCode").toString();
+    if ((!matchCode.isEmpty() && !validField(matchCode))
+        || (matchCode.isEmpty() != label.value("matchValue").toString().isEmpty())) {
+        return tr("Enter both the match field and its value, or leave both blank.");
+    }
+    for (const auto &line : lines) {
+        const auto code = line.toMap().value("code").toString();
+        const auto size = line.toMap().value("points").toDouble();
+        if ((!code.isEmpty() && !validField(code)) || size < 4 || size > 96) {
+            return tr("Each line needs a size from 4 to 96 points and a valid Koha field key.");
+        }
+    }
+    return {};
 }
 
 bool Backend::saveTemplate(const QString &branchId, const QVariantMap &label) {
@@ -220,24 +456,10 @@ bool Backend::saveTemplate(const QString &branchId, const QVariantMap &label) {
     const auto branchIndex = findId(branches, branchId);
     if (branchIndex < 0)
         return false;
-    const auto lines = label.value("lines").toList();
-    if (label.value("name").toString().trimmed().isEmpty() || !dimensions(label).isValid() || lines.isEmpty()) {
-        report(tr("Enter a template name, dimensions from 8 to 150 mm, and at least one line."));
+    const auto error = validateTemplate(label);
+    if (!error.isEmpty()) {
+        report(error);
         return false;
-    }
-    const QString matchCode = label.value("matchCode").toString();
-    if ((!matchCode.isEmpty() && !validField(matchCode))
-        || (matchCode.isEmpty() != label.value("matchValue").toString().isEmpty())) {
-        report(tr("Enter both the SIP match field and its value, or leave both blank."));
-        return false;
-    }
-    for (const auto &line : lines) {
-        const auto code = line.toMap().value("code").toString();
-        const auto size = line.toMap().value("points").toDouble();
-        if ((!code.isEmpty() && !validField(code)) || size < 4 || size > 96) {
-            report(tr("Each line needs a size from 4 to 96 points. SIP field codes use two letters or digits."));
-            return false;
-        }
     }
     auto branch = branches[branchIndex].toMap();
     auto templates = branch.value("templates").toList();
@@ -251,7 +473,7 @@ bool Backend::saveTemplate(const QString &branchId, const QVariantMap &label) {
     }
     branch.insert("templates", templates);
     branches[branchIndex] = branch;
-    if (!commit(branches, m_sipSettings))
+    if (!commit(branches, m_sipSettings, m_printSettings))
         return false;
     report(tr("Template saved."));
     return true;
@@ -277,7 +499,7 @@ bool Backend::removeTemplate(const QString &branchId, const QString &id) {
     templates.removeAt(index);
     branch.insert("templates", templates);
     branches[branchIndex] = branch;
-    if (!commit(branches, m_sipSettings))
+    if (!commit(branches, m_sipSettings, m_printSettings))
         return false;
     report(tr("Template deleted."));
     return true;
@@ -304,29 +526,44 @@ void Backend::lookup(const QString &branchId, const QString &input) {
         emit lookupFinished({}, m_status);
         return;
     }
-    if (m_sipSettings.value("host").toString().isEmpty()) {
-        report(tr("Configure the shared connection in SIP settings."));
+    const bool useApi = m_sipSettings.value("mode") == "api";
+    if (m_sipSettings.value(useApi ? "url" : "host").toString().isEmpty()) {
+        report(tr("Configure the shared Koha connection first."));
         emit lookupFinished({}, m_status);
         return;
     }
     if (!m_passwordSet) {
-        report(tr("Open SIP settings and enter the password for this session."));
-        emit lookupFinished({}, m_status);
+        const auto saved = m_credentials.read(accountKey(m_sipSettings));
+        if (!saved) {
+            report(tr("Could not read the saved Koha credential. Unlock your credential store or save it in Koha connection settings."));
+            emit lookupFinished({}, m_status);
+            return;
+        }
+        m_password = *saved;
+        m_passwordSet = true;
+    }
+    report(tr("Looking up %1…").arg(barcode));
+    if (useApi) {
+        m_api->lookup(m_sipSettings, m_password, barcode);
+        emit lookupChanged();
         return;
     }
     auto settings = m_sipSettings;
     settings.insert("password", m_password);
-    report(tr("Looking up %1…").arg(barcode));
     m_lookup = new SipLookup(settings, barcode, this);
-    connect(m_lookup, &SipLookup::finished, this, [this](const QVariantMap &item, const QString &error) {
+    connect(m_lookup, &SipLookup::finished, this, [this](const QVariantMap &item, const QString &message) {
         m_lookup = nullptr;
-        m_item = item;
-        report(error);
-        emit lookupChanged();
-        emit lookupFinished(item, error);
+        completeLookup(item, message);
     });
     emit lookupChanged();
     m_lookup->start();
+}
+
+void Backend::completeLookup(const QVariantMap &item, const QString &message) {
+    m_item = item;
+    report(message);
+    emit lookupChanged();
+    emit lookupFinished(item, item.isEmpty() ? message : QString());
 }
 
 void Backend::demo() {
@@ -359,6 +596,11 @@ QVariantList Backend::resolve(const QVariantMap &label, const QVariantMap &item)
         QString value = code.isEmpty() ? line.value("value").toString() : source;
         if (!code.isEmpty() && line.value("split").toBool())
             value = value.trimmed().replace(whitespace, "\n");
+        if (!value.isEmpty()) {
+            if (line.value("uppercase").toBool())
+                value = value.toUpper();
+            value.prepend(line.value("prefix").toString());
+        }
         line.insert("text", value);
         line.insert("missing", !code.isEmpty() && source.isEmpty());
         lines.append(line);
@@ -366,15 +608,23 @@ QVariantList Backend::resolve(const QVariantMap &label, const QVariantMap &item)
     return lines;
 }
 
-QVariantMap Backend::preview(const QVariantMap &label, const QVariantList &lines) const {
-    const auto drawn = render(label, lines);
+QVariantMap Backend::preview(const QVariantMap &label, const QVariantList &lines, bool colorFields) const {
+    const auto drawn = render(label, lines, colorFields);
     QByteArray png;
     if (!drawn.image.isNull()) {
         QBuffer buffer(&png);
         buffer.open(QIODevice::WriteOnly);
         drawn.image.save(&buffer, "PNG");
     }
-    return {{"fits", drawn.fits}, {"image", png.isEmpty() ? QString() : "data:image/png;base64," + QString::fromLatin1(png.toBase64())}};
+    QStringList missing;
+    const auto installed = QFontDatabase::families();
+    for (const auto &entry : lines) {
+        const auto family = entry.toMap().value("font").toString();
+        if (!family.isEmpty() && !installed.contains(family, Qt::CaseInsensitive) && !missing.contains(family))
+            missing.append(family);
+    }
+    return {{"fits", drawn.fits}, {"missingFonts", missing},
+            {"image", png.isEmpty() ? QString() : "data:image/png;base64," + QString::fromLatin1(png.toBase64())}};
 }
 
 bool Backend::printBatch(const QVariantList &jobs) {
@@ -407,6 +657,14 @@ bool Backend::printBatch(const QVariantList &jobs) {
         pages.append({size, std::move(drawn.image)});
     }
     QPrinter printer(QPrinter::HighResolution);
+    const auto preferred = m_printSettings.value("printer").toString();
+    if (!preferred.isEmpty()) {
+        if (!printerNames().contains(preferred)) {
+            report(tr("The saved printer is unavailable. Choose another printer in Print settings."));
+            return false;
+        }
+        printer.setPrinterName(preferred);
+    }
     printer.setDocName(tr("Spine labels"));
     printer.setPageSize(QPageSize(stock, QPageSize::Millimeter, tr("Spine labels"), QPageSize::ExactMatch));
     auto layout = printer.pageLayout();

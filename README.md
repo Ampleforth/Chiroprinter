@@ -13,23 +13,34 @@ bin/test
 
 Choose **Try a sample** to try the review workflow without a Koha connection. Use **Branches** and **Templates** to set up reusable labels.
 
-## Set up Koha
+## Connect to Koha
 
-1. Open **SIP settings** and enter the shared server hostname, port, institution code, SIP username, and password. All branches use this connection. Add your branches under **Branches**. The connection details, branches, and templates are saved for the current OS user. Enter the SIP password again after restarting the app.
-2. Ask the Koha administrator which fields the SIP Item Information reply exposes. The app uses SIP2 login (`93`) and Item Information (`17`) over TCP, with UTF-8, pipe-separated fields, and carriage-return termination. Enable **Use TLS** for a TLS endpoint and **Use SIP checksums** when the account requires them. Use plain TCP only on a trusted network or through an encrypted tunnel. Koha can optionally update the last-seen date on Item Information requests according to its SIP account settings.
-3. Map the call number if Koha does not already return it. The starter template expects `CS`. In a Koha version using XML configuration, the administrator can add an item-field mapping such as `<item_field field="CS" code="itemcallnumber" />` to the SIP account. For shelving location, use the actual code supplied by the account. For example, a custom `ZL` field can carry `location`. `AQ` and `AP` are the permanent and current locations as configured by Koha.
-4. In **Templates**, create a label and set its physical size in millimeters. Each line can use fixed text, a common SIP field, or a custom code. Set the font family, size, and weight independently. **Split words** places each whitespace-separated part on its own line. Add and reorder lines as needed.
-5. Optionally set a filter by entering a SIP field and an exact value. The comparison ignores case. Blank filters make a template available for any item scanned under the selected branch. Use **Clone** to make an independent copy in another branch and adjust its filter or formatting there.
+1. In Koha, enable the `RESTOAuth2ClientCredentials` preference and create an API key for an account with the `catalogue` permission. Use a dedicated cataloging lookup account.
+2. Open the **Settings** gear and the **Koha API** tab. Enter your Koha staff HTTPS URL, client ID, and client secret. All branches use this connection. The secret is saved in Windows Credential Manager or a Linux Secret Service keyring. On Linux, install `secret-tool` (part of `libsecret` on Arch) and use an unlocked keyring.
+3. Add branches under **Branches**. You can use the short Koha branch code as the branch name. The selected branch controls which templates are offered. **Delete…** removes a branch and its templates after confirmation. Copies in other branches are retained.
 
-To remove a branch, open **Branches**, select **Delete…** next to it, and confirm. Deleting a branch also deletes its templates. Copies in other branches are retained.
+The client obtains an OAuth2 token, queries the item by exact barcode and reads its linked MARC record. **SIP settings** remain accessible from the Koha API tab for older setups. An existing SIP configuration stays active until you save API settings. SIP can use deployment-specific custom tags and can return a stored barcode that differs from the original scan. See the [Koha REST API reference](https://api.koha-community.org/) and [SIP2 manual](https://koha-community.org/manual/latest/en/html/apis_protocols.html#sip2).
 
-Upgrading from an earlier build keeps existing templates with their branches. If multiple SIP connections were configured, the first profile with a server address supplies the shared settings. Review those settings before scanning.
+## Create templates
 
-See the [Koha SIP2 manual](https://koha-community.org/manual/latest/en/html/apis_protocols.html#sip2) for server and account setup.
+In **Templates**, add a label for the selected branch. Use fixed text for prefixes, or choose an item or MARC field. Each line has its own font, size, weight, capitalization, and optional prefix. **Split words** puts each whitespace-separated part on its own line. Dracula colors link rows to their text in the builder's preview. The review and print output use black text.
+
+- Built-in fields cover the item call number, barcode, title, shelving location, collection, item type, copy and serial issue, author and subject names and cutters, first word of title, series and volume, publication year, and Accelerated Reader level and points from MARC 526. Fields need corresponding data on the Koha record.
+- Use **Custom Koha field** for additional keys such as `ITEM.inventory_number`, `MARC.521.a`, or a SIP field code. The app uses the first nonempty occurrence of a custom MARC subfield. Accelerated Reader specifically uses a 526 marked Accelerated Reader or AR.
+- Optionally filter a template by a field and value, such as **LOCATION** equals a shelving location code. Blank rules offer the template for every item in the branch. **Clone** copies a template to another branch.
+- Arial Rounded MT Bold, Calibri, and Tahoma are listed in the font picker. Use Arial Rounded MT Bold at 11 pt with the extra Bold option off when the specification calls for Regular. Install licensed copies on the printing workstation for exact output. A preview message identifies fonts the workstation substitutes.
+
+## Set label stock and printer
+
+In the **Settings** gear, select **Print settings**. The default stock is 1.25 inches wide and 1 inch tall. Changing these dimensions provides the starting size for new templates. Edit existing templates individually to resize them. Set **Preferred printer** to open the system print dialog with that printer selected, or choose **System default**.
+
+## Share branches and templates
+
+Open the **Settings** gear, select **Share configuration**, and choose **Export…** to save a JSON file. On another workstation, open the same tab and choose **Import…**. Branches merge by name without regard to case. Identical templates are skipped, and a different template with the same name is added as an imported copy. The file contains branch names and templates, including per-template dimensions, without connection details, credentials, or global print settings.
 
 ## Review and print
 
-1. Set the scanner to act as a keyboard and send Enter after each barcode. When the queue is ready, select **Submit to Koha**. The app looks up each barcode and displays its title and Koha locations.
+1. Set the scanner to act as a keyboard and send Enter after each barcode. When the queue is ready, select **Submit to Koha**. The app looks up each barcode and displays its title and Koha locations. When Koha normalizes a scanned barcode, the app shows the barcode on the matching Koha record as well.
 2. Choose a matching template from each item's dropdown. If a lookup fails or an item has no matching templates, correct the SIP settings or branch templates and retry, or remove that item from the batch.
 3. Select **Review labels**. Check each preview and make any final edits. These edits apply to this batch. If Koha omits a field, you can fill it in during review.
 4. Select **Print batch** to send all reviewed labels in scan order as one print job. Use **New batch** to clear the queue and start again.
