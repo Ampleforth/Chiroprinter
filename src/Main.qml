@@ -261,14 +261,18 @@ ApplicationWindow {
 
     component LabelPreview: Item {
         property var rendered: ({})
+        property real labelWidth: 0
+        property real labelHeight: 0
+        readonly property real aspect: labelWidth > 0 && labelHeight > 0 ? labelWidth / labelHeight : 0
         implicitWidth: 205
         implicitHeight: 250
         Image {
+            objectName: "labelPreviewImage"
             anchors.centerIn: parent
             source: parent.rendered.image || ""
-            width: Math.min(parent.width, implicitWidth * Math.min(2, parent.height / Math.max(1, implicitHeight)))
-            height: parent.height
-            fillMode: Image.PreserveAspectFit
+            width: Math.min(parent.width, parent.height * parent.aspect)
+            height: parent.aspect > 0 ? width / parent.aspect : 0
+            fillMode: Image.Stretch
             cache: false
         }
     }
@@ -600,12 +604,14 @@ ApplicationWindow {
                                             Layout.preferredWidth: 225
                                             Layout.alignment: Qt.AlignTop
                                             Caption {
-                                                text: qsTr("%1 × %2 mm").arg(jobCard.modelData.label.width).arg(jobCard.modelData.label.height)
+                                                text: win.dimensionsText(jobCard.modelData.label.width, jobCard.modelData.label.height)
                                             }
                                             LabelPreview {
                                                 Layout.fillWidth: true
                                                 Layout.preferredHeight: 225
                                                 rendered: jobCard.rendered
+                                                labelWidth: jobCard.modelData.label.width
+                                                labelHeight: jobCard.modelData.label.height
                                             }
                                         }
                                     }
@@ -709,6 +715,17 @@ ApplicationWindow {
             }
         }
         Caption { Layout.fillWidth: true; text: win.batchNote || (win.batchBusy ? "" : backend.status); visible: text.length > 0 }
+    }
+
+    readonly property bool inches: backend.printSettings.unit !== "mm"
+
+    function dimensionText(mm, useInches) {
+        return String(Number((useInches ? mm / 25.4 : mm).toFixed(10)))
+    }
+
+    function dimensionsText(width, height) {
+        const format = inches ? qsTr("%1 × %2 in") : qsTr("%1 × %2 mm")
+        return format.arg(dimensionText(width, inches)).arg(dimensionText(height, inches))
     }
 
     function fieldKey(text) {
@@ -859,10 +876,22 @@ ApplicationWindow {
                 }
                 ColumnLayout {
                     id: printEditor
+                    property bool inches: true
+                    function changeUnits(useInches) {
+                        if (inches === useInches)
+                            return
+                        if (stockWidth.text.trim() && Number.isFinite(Number(stockWidth.text)))
+                            stockWidth.text = win.dimensionText(Number(stockWidth.text) * (inches ? 25.4 : 1), useInches)
+                        if (stockHeight.text.trim() && Number.isFinite(Number(stockHeight.text)))
+                            stockHeight.text = win.dimensionText(Number(stockHeight.text) * (inches ? 25.4 : 1), useInches)
+                        inches = useInches
+                    }
                     function load() {
                         const settings = backend.printSettings
-                        stockWidth.text = String(settings.widthInches)
-                        stockHeight.text = String(settings.heightInches)
+                        inches = settings.unit !== "mm"
+                        stockUnits.currentIndex = inches ? 0 : 1
+                        stockWidth.text = win.dimensionText(settings.widthInches * 25.4, inches)
+                        stockHeight.text = win.dimensionText(settings.heightInches * 25.4, inches)
                         const names = Array.from(backend.printerNames())
                         if (settings.printer && !names.includes(settings.printer))
                             names.push(settings.printer)
@@ -876,10 +905,29 @@ ApplicationWindow {
                         GridLayout {
                             columns: 2
                             Layout.fillWidth: true
-                            Label { text: qsTr("Label width (inches)") }
-                            TextField { id: stockWidth; Layout.fillWidth: true; Accessible.name: qsTr("Label width (inches)") }
-                            Label { text: qsTr("Label height (inches)") }
-                            TextField { id: stockHeight; Layout.fillWidth: true; Accessible.name: qsTr("Label height (inches)") }
+                            Label { text: qsTr("Measurement units") }
+                            ComboBox {
+                                id: stockUnits
+                                objectName: "stockUnits"
+                                Layout.fillWidth: true
+                                model: [qsTr("Inches"), qsTr("Millimeters")]
+                                Accessible.name: qsTr("Measurement units")
+                                onActivated: printEditor.changeUnits(currentIndex === 0)
+                            }
+                            Label { text: printEditor.inches ? qsTr("Label width (in)") : qsTr("Label width (mm)") }
+                            TextField {
+                                id: stockWidth
+                                objectName: "stockWidth"
+                                Layout.fillWidth: true
+                                Accessible.name: printEditor.inches ? qsTr("Label width (in)") : qsTr("Label width (mm)")
+                            }
+                            Label { text: printEditor.inches ? qsTr("Label height (in)") : qsTr("Label height (mm)") }
+                            TextField {
+                                id: stockHeight
+                                objectName: "stockHeight"
+                                Layout.fillWidth: true
+                                Accessible.name: printEditor.inches ? qsTr("Label height (in)") : qsTr("Label height (mm)")
+                            }
                             Label { text: qsTr("Preferred printer") }
                             ComboBox {
                                 id: stockPrinter
@@ -895,8 +943,10 @@ ApplicationWindow {
                             Layout.alignment: Qt.AlignRight
                             Button { text: qsTr("Cancel"); onClicked: settingsEditor.close() }
                             Button {
+                                objectName: "savePrintSettings"
                                 text: qsTr("Save print settings")
-                                onClicked: if (backend.savePrintSettings(Number(stockWidth.text), Number(stockHeight.text), stockPrinter.currentValue))
+                                onClicked: if (backend.savePrintSettings(Number(stockWidth.text) / (printEditor.inches ? 1 : 25.4),
+                                    Number(stockHeight.text) / (printEditor.inches ? 1 : 25.4), stockPrinter.currentValue, printEditor.inches ? "in" : "mm"))
                                     settingsEditor.close()
                             }
                         }
@@ -1015,25 +1065,27 @@ ApplicationWindow {
                 "TITLE.first": "The", SERIES: "Library Stories", "SERIES.volume": "2", YEAR: "2018",
                 COPY: "1", ISSUE: "3", "AR.level": "4.2", "AR.points": "1"})
         readonly property var labelDraft: ({
-            id: draftId, name: templateName.text.trim(), width: Number(labelWidth.text), height: Number(labelHeight.text),
+            id: draftId, name: templateName.text.trim(), width: Number(labelWidth.text) * (win.inches ? 25.4 : 1),
+            height: Number(labelHeight.text) * (win.inches ? 25.4 : 1),
             centered: centered.checked, matchCode: win.fieldKey(matchCode.text), matchValue: matchValue.text.trim(),
             lines: sampleLines
         })
         readonly property var rendered: backend.preview(labelDraft, backend.resolve(labelDraft, sampleRecord), true)
+        readonly property var trimModes: ["", "firstChars", "lastChars", "beforeFirst", "afterFirst", "beforeLast", "afterLast"]
         readonly property var choices: ["", "CS", "AB", "AJ", "AUTHOR", "AUTHOR.last", "AUTHOR.first", "AUTHOR.initial",
             "AUTHOR.cutter", "SUBJECT", "SUBJECT.last", "SUBJECT.cutter", "TITLE.first", "SERIES", "SERIES.volume", "YEAR",
             "LOCATION", "CR", "TYPE", "COPY", "ISSUE", "AR.level", "AR.points", "BG", "CK"]
         function edit(label) {
             draftId = label.id
             templateName.text = label.name
-            labelWidth.text = String(label.width)
-            labelHeight.text = String(label.height)
+            labelWidth.text = win.dimensionText(label.width, win.inches)
+            labelHeight.text = win.dimensionText(label.height, win.inches)
             centered.checked = label.centered
             matchCode.text = label.matchCode
             matchValue.text = label.matchValue
             builderRows.clear()
             for (const line of label.lines)
-                builderRows.append(Object.assign({prefix: "", uppercase: false}, line))
+                builderRows.append(Object.assign({prefix: "", suffix: false, uppercase: false, trimMode: "", trimCount: 3, trimDelimiter: ""}, line))
             refresh()
             open()
             templateName.forceActiveFocus()
@@ -1043,7 +1095,8 @@ ApplicationWindow {
             for (let i = 0; i < builderRows.count; ++i) {
                 const line = builderRows.get(i)
                 collected.push({code: line.code, value: line.value, points: line.points, font: line.font,
-                                bold: line.bold, split: line.split, prefix: line.prefix, uppercase: line.uppercase})
+                                bold: line.bold, split: line.split, prefix: line.prefix, suffix: line.suffix, uppercase: line.uppercase,
+                                trimMode: line.trimMode, trimCount: line.trimCount, trimDelimiter: line.trimDelimiter})
             }
             sampleLines = collected
         }
@@ -1054,7 +1107,7 @@ ApplicationWindow {
             }
         }
         function addLine() {
-            builderRows.append({code: "", value: "", font: backend.newTemplate().lines[0].font, points: 10, bold: false, split: false, prefix: "", uppercase: false})
+            builderRows.append({code: "", value: "", font: backend.newTemplate().lines[0].font, points: 10, bold: false, split: false, prefix: "", suffix: false, uppercase: false, trimMode: "", trimCount: 3, trimDelimiter: ""})
             refresh()
             fields.positionViewAtEnd()
         }
@@ -1065,10 +1118,10 @@ ApplicationWindow {
                 Layout.fillWidth: true
                 Label { text: qsTr("Template name") }
                 TextField { id: templateName; objectName: "templateName"; Layout.fillWidth: true; Accessible.name: qsTr("Template name") }
-                Label { text: qsTr("Width (mm)") }
-                TextField { id: labelWidth; Layout.preferredWidth: 92; Accessible.name: qsTr("Width (mm)"); inputMethodHints: Qt.ImhFormattedNumbersOnly }
-                Label { text: qsTr("Height (mm)") }
-                TextField { id: labelHeight; Layout.preferredWidth: 92; Accessible.name: qsTr("Height (mm)"); inputMethodHints: Qt.ImhFormattedNumbersOnly }
+                Label { text: (win.inches ? qsTr("Width (in)") : qsTr("Width (mm)")) }
+                TextField { id: labelWidth; Layout.preferredWidth: 92; Accessible.name: (win.inches ? qsTr("Width (in)") : qsTr("Width (mm)")); inputMethodHints: Qt.ImhFormattedNumbersOnly }
+                Label { text: (win.inches ? qsTr("Height (in)") : qsTr("Height (mm)")) }
+                TextField { id: labelHeight; Layout.preferredWidth: 92; Accessible.name: (win.inches ? qsTr("Height (in)") : qsTr("Height (mm)")); inputMethodHints: Qt.ImhFormattedNumbersOnly }
                 CheckBox { id: centered; text: qsTr("Center text") }
             }
             RowLayout {
@@ -1112,7 +1165,12 @@ ApplicationWindow {
                                 required property bool bold
                                 required property bool split
                                 required property string prefix
+                                required property bool suffix
                                 required property bool uppercase
+                                required property string trimMode
+                                required property int trimCount
+                                required property string trimDelimiter
+                                readonly property bool trimByLength: trimMode === "firstChars" || trimMode === "lastChars"
                                 width: ListView.view.width - 12
                                 height: lineContents.implicitHeight + 16
                                 Rectangle {
@@ -1183,11 +1241,19 @@ ApplicationWindow {
                                         }
                                     }
                                     RowLayout {
+                                        ComboBox {
+                                            visible: !!builderLine.code
+                                            Layout.preferredWidth: 118
+                                            model: [qsTr("Prefix"), qsTr("Suffix")]
+                                            currentIndex: builderLine.suffix ? 1 : 0
+                                            Accessible.name: qsTr("Optional text placement")
+                                            onActivated: editor.update(builderLine.index, "suffix", currentIndex === 1)
+                                        }
                                         TextField {
                                             Layout.fillWidth: true
                                             visible: !!builderLine.code
-                                            placeholderText: qsTr("Optional prefix")
-                                            Accessible.name: qsTr("Optional prefix")
+                                            placeholderText: builderLine.suffix ? qsTr("Optional suffix") : qsTr("Optional prefix")
+                                            Accessible.name: placeholderText
                                             maximumLength: 80
                                             text: builderLine.prefix
                                             onTextEdited: editor.update(builderLine.index, "prefix", text)
@@ -1197,6 +1263,38 @@ ApplicationWindow {
                                             checked: builderLine.uppercase
                                             onToggled: editor.update(builderLine.index, "uppercase", checked)
                                         }
+                                    }
+                                    RowLayout {
+                                        visible: !!builderLine.code
+                                        Label { text: qsTr("Trim") }
+                                        ComboBox {
+                                            Layout.preferredWidth: 226
+                                            model: [qsTr("None"), qsTr("First N characters"), qsTr("Last N characters"),
+                                                qsTr("Before first delimiter"), qsTr("After first delimiter"),
+                                                qsTr("Before last delimiter"), qsTr("After last delimiter")]
+                                            currentIndex: Math.max(0, editor.trimModes.indexOf(builderLine.trimMode))
+                                            Accessible.name: qsTr("Trim rule")
+                                            onActivated: editor.update(builderLine.index, "trimMode", editor.trimModes[currentIndex])
+                                        }
+                                        SpinBox {
+                                            visible: builderLine.trimByLength
+                                            from: 1
+                                            to: 1024
+                                            editable: true
+                                            value: builderLine.trimCount
+                                            Accessible.name: qsTr("Number of characters to keep")
+                                            onValueModified: editor.update(builderLine.index, "trimCount", value)
+                                        }
+                                        TextField {
+                                            visible: !!builderLine.trimMode && !builderLine.trimByLength
+                                            Layout.fillWidth: true
+                                            placeholderText: qsTr("Delimiter")
+                                            Accessible.name: qsTr("Delimiter")
+                                            maximumLength: 80
+                                            text: builderLine.trimDelimiter
+                                            onTextEdited: editor.update(builderLine.index, "trimDelimiter", text)
+                                        }
+                                        Item { Layout.fillWidth: true; visible: !builderLine.trimMode || builderLine.trimByLength }
                                     }
                                     RowLayout {
                                         Button {
@@ -1228,7 +1326,13 @@ ApplicationWindow {
                         anchors.margins: 12
                         Label { text: qsTr("Label preview"); font.bold: true }
                         Caption { Layout.fillWidth: true; text: Object.keys(backend.item).length ? qsTr("Scanned item") : qsTr("Sample item") }
-                        LabelPreview { Layout.fillWidth: true; Layout.fillHeight: true; rendered: editor.rendered }
+                        LabelPreview {
+                            Layout.fillWidth: true
+                            Layout.fillHeight: true
+                            rendered: editor.rendered
+                            labelWidth: editor.labelDraft.width
+                            labelHeight: editor.labelDraft.height
+                        }
                         Caption {
                             Layout.fillWidth: true
                             visible: editor.rendered.missingFonts.length > 0

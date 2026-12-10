@@ -31,7 +31,7 @@ public:
     QStringList fieldColors() const;
 
     Q_INVOKABLE QStringList printerNames() const;
-    Q_INVOKABLE bool savePrintSettings(double widthInches, double heightInches, const QString &printer);
+    Q_INVOKABLE bool savePrintSettings(double widthInches, double heightInches, const QString &printer, const QString &unit = QStringLiteral("in"));
     Q_INVOKABLE bool saveApiSettings(const QVariantMap &settings);
     Q_INVOKABLE bool saveSipSettings(const QVariantMap &settings);
     Q_INVOKABLE bool exportBranchConfig(const QUrl &url);
@@ -68,7 +68,7 @@ private:
     QVariantList m_branches;
     QVariantMap m_item;
     QVariantMap m_sipSettings;
-    QVariantMap m_printSettings{{"widthInches", 1.25}, {"heightInches", 1.0}, {"printer", ""}};
+    QVariantMap m_printSettings{{"widthInches", 1.25}, {"heightInches", 1.0}, {"printer", ""}, {"unit", "in"}};
     QString m_password;
     bool m_passwordSet = false;
     QString m_status;

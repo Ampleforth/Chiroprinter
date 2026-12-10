@@ -25,7 +25,7 @@ A token error mentioning an unimplemented grant means the server needs OAuth2 cl
 
 ## Create templates
 
-In **Templates**, add a label for the selected branch. Use fixed text for prefixes, or choose an item or MARC field. Each line has its own font, size, weight, capitalization, and optional prefix. **Split words** puts each whitespace-separated part on its own line. Dracula colors link rows to their text in the builder's preview. The review and print output use black text.
+In **Templates**, add a label for the selected branch. Use fixed text for prefixes, or choose an item or MARC field. Each line has its own font, size, weight, capitalization, and optional prefix or suffix. Include any spaces you want between the text and the field value. **Trim** can keep the first or last N characters or the text before or after the first or last occurrence of a delimiter. A missing delimiter leaves the field intact. Trimming runs before optional text and word splitting. **Split words** puts each whitespace-separated part on its own line. Dracula colors link rows to their text in the builder's preview. The review and print output use black text.
 
 - Built-in fields cover the item call number, barcode, title, shelving location, collection, item type, copy and serial issue, author and subject names and cutters, first word of title, series and volume, publication year, and Accelerated Reader level and points from MARC 526. Fields need corresponding data on the Koha record.
 - Use **Custom Koha field** for additional keys such as `ITEM.inventory_number`, `MARC.521.a`, or a SIP field code. The app uses the first nonempty occurrence of a custom MARC subfield. Accelerated Reader specifically uses a 526 marked Accelerated Reader or AR.
@@ -34,7 +34,7 @@ In **Templates**, add a label for the selected branch. Use fixed text for prefix
 
 ## Set label stock and printer
 
-In the **Settings** gear, select **Print settings**. The default stock is 1.25 inches wide and 1 inch tall. Changing these dimensions provides the starting size for new templates. Edit existing templates individually to resize them. Set **Preferred printer** to open the system print dialog with that printer selected, or choose **System default**.
+In the **Settings** gear, select **Print settings**. Choose **Inches** or **Millimeters** for label dimensions in settings, templates, and review. Switching units preserves the physical sizes. The default stock is 1.25 inches wide and 1 inch tall. Changing these dimensions provides the starting size for new templates. Edit existing templates individually to resize them. Set **Preferred printer** to open the system print dialog with that printer selected, or choose **System default**.
 
 ## Share branches and templates
 
@@ -56,6 +56,10 @@ Chiroprinter prints one label per page at actual size, at the top-left of the pr
 | Ctrl+P | Open the batch print dialog from review |
 | Ctrl+Q | Quit |
 | F1 | Show shortcuts |
+
+## Run the portable Windows x64 build
+
+Download the **Chiroprinter-Windows-x64** artifact from a successful Windows job in GitHub Actions. Extract the included ZIP, then run **Chiroprinter.exe** inside the extracted folder. Keep the DLLs and subfolders beside it. Windows still needs the driver for your chosen printer.
 
 ## Build on Windows
 

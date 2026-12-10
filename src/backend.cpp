@@ -17,6 +17,7 @@
 #include <QRegularExpression>
 #include <QSaveFile>
 #include <QStandardPaths>
+#include <QTextBoundaryFinder>
 #include <QUuid>
 
 namespace {
@@ -58,10 +59,37 @@ QString accountKey(const QVariantMap &settings) {
                                                        QCryptographicHash::Sha256).toHex());
 }
 
+QString trimField(QString value, const QVariantMap &line) {
+    const auto mode = line.value("trimMode").toString();
+    if (mode == "firstChars" || mode == "lastChars") {
+        const bool fromStart = mode == "firstChars";
+        QTextBoundaryFinder boundaries(QTextBoundaryFinder::Grapheme, value);
+        if (!fromStart)
+            boundaries.toEnd();
+        const int count = qBound(1, line.value("trimCount").toInt(), 1024);
+        for (int i = 0; i < count; ++i) {
+            const auto index = fromStart ? boundaries.toNextBoundary() : boundaries.toPreviousBoundary();
+            if (index < 0)
+                return value;
+        }
+        return fromStart ? value.left(boundaries.position()) : value.mid(boundaries.position());
+    }
+    const auto delimiter = line.value("trimDelimiter").toString();
+    if (mode.isEmpty() || delimiter.isEmpty())
+        return value;
+    const auto index = mode.endsWith("Last") ? value.lastIndexOf(delimiter) : value.indexOf(delimiter);
+    if (index < 0)
+        return value;
+    return mode.startsWith("before") ? value.left(index) : value.mid(index + delimiter.size());
+}
+
 QSizeF dimensions(const QVariantMap &label) {
     const double width = label.value("width").toDouble();
     const double height = label.value("height").toDouble();
-    return width >= 8 && width <= 150 && height >= 8 && height <= 150 ? QSizeF(width, height) : QSizeF();
+    // Converting displayed inches back to millimeters can introduce rounding at the limits.
+    constexpr double tolerance = 1e-8;
+    return width >= 8 - tolerance && width <= 150 + tolerance
+        && height >= 8 - tolerance && height <= 150 + tolerance ? QSizeF(width, height) : QSizeF();
 }
 
 struct RenderedLabel {
@@ -197,7 +225,9 @@ QStringList Backend::printerNames() const {
     return QPrinterInfo::availablePrinterNames();
 }
 
-bool Backend::savePrintSettings(double widthInches, double heightInches, const QString &printer) {
+bool Backend::savePrintSettings(double widthInches, double heightInches, const QString &printer, const QString &unit) {
+    if (unit != "in" && unit != "mm")
+        return false;
     if (!dimensions({{"width", widthInches * 25.4}, {"height", heightInches * 25.4}}).isValid()) {
         report(tr("Enter label dimensions between 8 and 150 mm (about 0.32 to 5.90 inches)."));
         return false;
@@ -206,7 +236,7 @@ bool Backend::savePrintSettings(double widthInches, double heightInches, const Q
         report(tr("The selected printer is unavailable. Choose another printer or the system default."));
         return false;
     }
-    if (!commit(m_branches, m_sipSettings, {{"widthInches", widthInches}, {"heightInches", heightInches}, {"printer", printer}}))
+    if (!commit(m_branches, m_sipSettings, {{"widthInches", widthInches}, {"heightInches", heightInches}, {"printer", printer}, {"unit", unit}}))
         return false;
     report(tr("Print settings saved."));
     return true;
@@ -287,10 +317,11 @@ QVariantMap shareableTemplate(const QVariantMap &label) {
     for (const auto &entry : label.value("lines").toList()) {
         const auto source = entry.toMap();
         QVariantMap line{{"points", source.value("points").toDouble()}};
-        for (const auto *key : {"code", "value", "font", "prefix"})
+        for (const auto *key : {"code", "value", "font", "prefix", "trimMode", "trimDelimiter"})
             line.insert(key, source.value(key).toString());
-        for (const auto *key : {"bold", "split", "uppercase"})
+        for (const auto *key : {"bold", "split", "uppercase", "suffix"})
             line.insert(key, source.value(key).toBool());
+        line.insert("trimCount", qMax(1, source.value("trimCount", 3).toInt()));
         lines.append(line);
     }
     result.insert("lines", lines);
@@ -447,6 +478,18 @@ QString Backend::validateTemplate(const QVariantMap &label) const {
         if ((!code.isEmpty() && !validField(code)) || size < 4 || size > 96) {
             return tr("Each line needs a size from 4 to 96 points and a valid Koha field key.");
         }
+        const auto settings = line.toMap();
+        const auto trimMode = settings.value("trimMode").toString();
+        if (trimMode == "firstChars" || trimMode == "lastChars") {
+            const auto count = settings.value("trimCount").toInt();
+            if (count < 1 || count > 1024)
+                return tr("Enter a trim length from 1 to 1024 characters.");
+        } else if (!trimMode.isEmpty()) {
+            static const QStringList modes{"beforeFirst", "afterFirst", "beforeLast", "afterLast"};
+            const auto delimiter = settings.value("trimDelimiter").toString();
+            if (!modes.contains(trimMode) || delimiter.isEmpty() || delimiter.size() > 80)
+                return tr("Choose a trim rule and enter a delimiter between 1 and 80 characters.");
+        }
     }
     return {};
 }
@@ -593,13 +636,17 @@ QVariantList Backend::resolve(const QVariantMap &label, const QVariantMap &item)
         auto line = entry.toMap();
         const auto code = line.value("code").toString();
         const auto source = item.value(code).toString();
-        QString value = code.isEmpty() ? line.value("value").toString() : source;
+        QString value = code.isEmpty() ? line.value("value").toString() : trimField(source, line);
         if (!code.isEmpty() && line.value("split").toBool())
             value = value.trimmed().replace(whitespace, "\n");
         if (!value.isEmpty()) {
             if (line.value("uppercase").toBool())
                 value = value.toUpper();
-            value.prepend(line.value("prefix").toString());
+            const auto affix = line.value("prefix").toString();
+            if (line.value("suffix").toBool())
+                value.append(affix);
+            else
+                value.prepend(affix);
         }
         line.insert("text", value);
         line.insert("missing", !code.isEmpty() && source.isEmpty());

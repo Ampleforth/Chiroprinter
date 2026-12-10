@@ -294,6 +294,18 @@ private slots:
         label.insert("lines", QVariantList{QVariantMap{{"code", "AR.level"}, {"points", 10}, {"prefix", "AR "}}});
         QVERIFY(backend.saveTemplate(branchId, label));
         QCOMPARE(backend.resolve(label, item).first().toMap().value("text").toString(), QString("AR 4.2"));
+        label.insert("lines", QVariantList{QVariantMap{{"code", "AR.level"}, {"points", 10},
+                                                        {"prefix", " AR"}, {"suffix", true}}});
+        QCOMPARE(backend.resolve(label, item).first().toMap().value("text").toString(), QString("4.2 AR"));
+        label.insert("lines", QVariantList{
+            QVariantMap{{"code", "AJ"}, {"trimMode", "beforeFirst"}, {"trimDelimiter", " "}, {"prefix", "A: "}},
+            QVariantMap{{"code", "AJ"}, {"trimMode", "afterLast"}, {"trimDelimiter", " "}, {"uppercase", true}},
+            QVariantMap{{"code", "CS"}, {"trimMode", "lastChars"}, {"trimCount", 3}}});
+        const auto trimmed = backend.resolve(label, item);
+        QCOMPARE(trimmed[0].toMap().value("text").toString(), QString("A: The"));
+        QCOMPARE(trimmed[1].toMap().value("text").toString(), QString("GUIDE"));
+        QCOMPARE(trimmed[2].toMap().value("text").toString(), QString("ADA"));
+
         backend.lookup(branchId, "unknown");
         respond("GET /api/v1/items?external_id=unknown", "Bearer mock-token", "[]", "application/json");
         QTRY_VERIFY(!backend.busy());
@@ -365,10 +377,11 @@ private slots:
         QCOMPARE(backend.newTemplate().value("width").toDouble(), 31.75);
         QCOMPARE(backend.newTemplate().value("height").toDouble(), 25.4);
         QVERIFY(!backend.savePrintSettings(0, 1, {}));
-        QVERIFY(backend.savePrintSettings(2, 1.5, {}));
+        QVERIFY(backend.savePrintSettings(2, 1.5, {}, "mm"));
         Backend reopened(path);
         QCOMPARE(reopened.newTemplate().value("width").toDouble(), 50.8);
         QCOMPARE(reopened.printSettings().value("heightInches").toDouble(), 1.5);
+        QCOMPARE(reopened.printSettings().value("unit").toString(), QString("mm"));
     }
 
     void clonesAndFiltersTemplates() {
@@ -468,6 +481,11 @@ private slots:
         const auto data = pdf.readAll();
         QVERIFY(data.startsWith("%PDF-"));
         QVERIFY(data.contains("/Count 2"));
+        const QRegularExpression pageSize(R"(/MediaBox\s*\[\s*0\s+0\s+([\d.]+)\s+([\d.]+)\s*\])");
+        const auto mediaBox = pageSize.match(QString::fromLatin1(data));
+        QVERIFY(mediaBox.hasMatch());
+        QVERIFY(qAbs(mediaBox.captured(1).toDouble() - 90.0) < 1);
+        QVERIFY(qAbs(mediaBox.captured(2).toDouble() - 72.0) < 1);
 #endif
     }
 
@@ -717,7 +735,9 @@ private slots:
         QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier,
                           reviewButton->mapToScene(reviewButton->boundingRect().center()).toPoint());
         QTRY_COMPARE(window->property("mode").toInt(), 1);
-        QCOMPARE(window->property("reviewJobs").value<QJSValue>().toVariant().toList().size(), 2);
+        QQuickItem *preview = nullptr;
+        QTRY_VERIFY((preview = item(window->contentItem(), "labelPreviewImage")) && preview->isVisible() && preview->height() > 0);
+        QVERIFY(qAbs(preview->width() / preview->height() - 1.25) < 0.001);
         auto *reviewText = item(window->contentItem(), "reviewText");
         QTRY_VERIFY((reviewText = item(window->contentItem(), "reviewText")));
         QCOMPARE(reviewText->property("text").toString(), QString("027.4794\nORL\n2018"));
@@ -753,10 +773,24 @@ private slots:
         auto *settingsTabs = item(window->contentItem(), "settingsTabs");
         QVERIFY(settingsTabs);
         QCOMPARE(settingsTabs->property("count").toInt(), 3);
-        QVERIFY(settingsTabs->setProperty("currentIndex", 1));
         QVERIFY(settingsTabs->setProperty("currentIndex", 2));
-        QVERIFY(QMetaObject::invokeMethod(settings, "close"));
+        QVERIFY(settingsTabs->setProperty("currentIndex", 1));
+        auto *units = item(window->contentItem(), "stockUnits");
+        auto *width = item(window->contentItem(), "stockWidth");
+        auto *height = item(window->contentItem(), "stockHeight");
+        QVERIFY(units && width && height);
+        QCOMPARE(width->property("text").toString(), QString("1.25"));
+        QVERIFY(units->setProperty("currentIndex", 1));
+        QVERIFY(QMetaObject::invokeMethod(units, "activated", Q_ARG(int, 1)));
+        QCOMPARE(width->property("text").toString(), QString("31.75"));
+        QCOMPARE(height->property("text").toString(), QString("25.4"));
+        auto *savePrintSettings = item(window->contentItem(), "savePrintSettings");
+        QVERIFY(savePrintSettings);
+        QVERIFY(QMetaObject::invokeMethod(savePrintSettings, "clicked"));
         QTRY_VERIFY(!settings->property("visible").toBool());
+        QCOMPARE(backend.printSettings().value("unit").toString(), QString("mm"));
+        QCOMPARE(backend.newTemplate().value("width").toDouble(), 31.75);
+
 
         press("newTemplate");
         auto *editor = window->findChild<QObject *>("templateEditor");
