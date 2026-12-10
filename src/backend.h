@@ -15,6 +15,7 @@ class Backend : public QObject {
     Q_PROPERTY(QVariantMap item READ item NOTIFY lookupChanged)
     Q_PROPERTY(QString status READ status NOTIFY statusChanged)
     Q_PROPERTY(bool busy READ busy NOTIFY lookupChanged)
+    Q_PROPERTY(QString licenseText READ licenseText CONSTANT)
     Q_PROPERTY(QStringList fonts READ fonts CONSTANT)
     Q_PROPERTY(QStringList fieldColors READ fieldColors CONSTANT)
 
@@ -27,6 +28,7 @@ public:
     QVariantMap item() const { return m_item; }
     QString status() const { return m_status; }
     bool busy() const;
+    QString licenseText() const;
     QStringList fonts() const;
     QStringList fieldColors() const;
 

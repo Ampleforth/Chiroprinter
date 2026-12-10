@@ -779,7 +779,11 @@ private slots:
         QTRY_VERIFY(settings->property("opened").toBool());
         auto *settingsTabs = item(window->contentItem(), "settingsTabs");
         QVERIFY(settingsTabs);
-        QCOMPARE(settingsTabs->property("count").toInt(), 3);
+        QCOMPARE(settingsTabs->property("count").toInt(), 4);
+        QVERIFY(settingsTabs->setProperty("currentIndex", 3));
+        auto *licenseText = item(window->contentItem(), "gplLicenseText");
+        QVERIFY(licenseText);
+        QVERIFY(licenseText->property("text").toString().contains("GNU GENERAL PUBLIC LICENSE"));
         QVERIFY(settingsTabs->setProperty("currentIndex", 2));
         press("chooseExportBranches");
         auto *picker = window->findChild<QObject *>("exportBranchPicker");

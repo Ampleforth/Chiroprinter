@@ -174,6 +174,13 @@ Backend::Backend(const QString &storagePath, QObject *parent, CredentialStore *c
     report(tr("The settings file could not be read."));
 }
 
+QString Backend::licenseText() const {
+    QFile license(":/LICENSE");
+    if (!license.open(QIODevice::ReadOnly))
+        return {};
+    return QString::fromUtf8(license.readAll());
+}
+
 QStringList Backend::fonts() const {
     auto families = QFontDatabase::families();
     for (const auto &family : {QString("Arial Rounded MT Bold"), QString("Calibri"), QString("Tahoma")}) {

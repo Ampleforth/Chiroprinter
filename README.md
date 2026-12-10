@@ -73,3 +73,7 @@ windeployqt --release --qmldir src build\chiroprinter.exe
 ```
 
 Run `build\chiroprinter.exe`. For distribution, deploy into a clean folder and test on a Windows machine without a Qt development installation. Use the Windows printer driver's stock and margin settings. [Qt Windows deployment documentation](https://doc.qt.io/qt-6/windows-deployment.html)
+
+## License
+
+Chiroprinter is licensed under the GNU General Public License version 3. Read the full text in **Settings → License** or the repository’s `LICENSE` file. Portable Windows builds include the source for the packaged version. `THIRD-PARTY-NOTICES` preserves the MIT notices for the original scaffold.

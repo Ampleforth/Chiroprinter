@@ -1,6 +1,7 @@
 <RCC>
     <qresource prefix="/">
         <file alias="Main.qml">Main.qml</file>
+        <file alias="LICENSE">../LICENSE</file>
         <file>pencil.svg</file>
         <file>copy.svg</file>
         <file>trash.svg</file>

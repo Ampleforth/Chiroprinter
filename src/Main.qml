@@ -837,7 +837,7 @@ ApplicationWindow {
         id: settingsEditor
         objectName: "settingsEditor"
         title: qsTr("Settings")
-        width: 570
+        width: 645
         property string resultStatus: ""
         Connections {
             target: backend
@@ -861,6 +861,7 @@ ApplicationWindow {
                 TabButton { text: qsTr("Koha API") }
                 TabButton { text: qsTr("Print settings") }
                 TabButton { text: qsTr("Share configuration") }
+                TabButton { text: qsTr("License") }
             }
             StackLayout {
                 Layout.fillWidth: true
@@ -1007,6 +1008,34 @@ ApplicationWindow {
                             enabled: backend.branches.length > 0
                             onClicked: exportBranchPicker.choose()
                         }
+                    }
+                }
+                ColumnLayout {
+                    Layout.fillWidth: true
+                    Label {
+                        Layout.fillWidth: true
+                        text: qsTr("Chiroprinter is licensed under the GNU General Public License version 3 (GPLv3).")
+                        wrapMode: Text.Wrap
+                    }
+                    ScrollView {
+                        Layout.fillWidth: true
+                        Layout.fillHeight: true
+                        Layout.preferredHeight: 300
+                        contentWidth: availableWidth
+                        clip: true
+                        TextArea {
+                            objectName: "gplLicenseText"
+                            text: backend.licenseText
+                            readOnly: true
+                            selectByMouse: true
+                            wrapMode: TextEdit.Wrap
+                            Accessible.name: qsTr("GPLv3 license text")
+                        }
+                    }
+                    Button {
+                        Layout.alignment: Qt.AlignRight
+                        text: qsTr("Close")
+                        onClicked: settingsEditor.close()
                     }
                 }
             }
@@ -1280,7 +1309,7 @@ ApplicationWindow {
                                     anchors.top: parent.top
                                     anchors.bottom: parent.bottom
                                     width: 4
-                                    color: backend.fieldColors[builderLine.index % backend.fieldColors.length]
+                                    color: backend.fieldColors[builderLine.index % backend.fieldColors.length] || "transparent"
                                 }
                                 ColumnLayout {
                                     id: lineContents

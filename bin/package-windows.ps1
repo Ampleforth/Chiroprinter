@@ -47,6 +47,10 @@ try {
 } finally { $reader.Dispose() }
 
 Copy-Item LICENSE (Join-Path $package "LICENSE-Chiroprinter.txt")
+Copy-Item THIRD-PARTY-NOTICES (Join-Path $package "THIRD-PARTY-NOTICES.txt")
+$source = Join-Path $package "Chiroprinter-Source.zip"
+& git archive --format=zip "--output=$source" HEAD
+if ($LASTEXITCODE -ne 0) { throw "Could not create the matching Chiroprinter source archive." }
 foreach ($license in @("LGPL-3.0-only.txt", "GPL-3.0-only.txt")) {
     Invoke-WebRequest "https://raw.githubusercontent.com/qt/qtbase/v6.8.3/LICENSES/$license" -OutFile (Join-Path $package $license)
 }
@@ -61,7 +65,8 @@ App settings are stored for the current user. Koha secrets are stored in
 Windows Credential Manager. To share branches and templates, use
 Settings > Share configuration.
 
-Chiroprinter is MIT-licensed and dynamically links Qt 6.8.3 under LGPL v3.
+Chiroprinter is licensed under GPLv3. Its corresponding source is included
+as Chiroprinter-Source.zip. Qt 6.8.3 is dynamically linked under LGPL v3.
 Corresponding Qt source, including Qt Base, Declarative, and SVG:
 https://download.qt.io/archive/qt/6.8/6.8.3/submodules/
 You can replace the Qt libraries with compatible builds. See the included
@@ -102,7 +107,7 @@ $bytes = [IO.File]::ReadAllBytes($app)
 foreach ($encoding in @([Text.Encoding]::GetEncoding(28591), [Text.Encoding]::Unicode)) {
     $image = $encoding.GetString($bytes)
     $urls = [regex]::Matches($image, 'https?://[a-zA-Z0-9.-]+') | ForEach-Object Value | Sort-Object -Unique
-    $unexpectedUrls = $urls | Where-Object { $_ -notmatch '^https?://(?:www\.w3\.org|www\.qt\.io|qt\.io|qt-project\.org|www\.qt-project\.org|doc\.qt\.io)$' }
+    $unexpectedUrls = $urls | Where-Object { $_ -notmatch '^https?://(?:www\.w3\.org|www\.qt\.io|qt\.io|qt-project\.org|www\.qt-project\.org|doc\.qt\.io|fsf\.org|www\.gnu\.org)$' }
     if ($unexpectedUrls) { throw "Unexpected URL hostname embedded in Chiroprinter.exe." }
 }
 $archive = Join-Path $outputPath "Chiroprinter-Beta-Windows-x64.zip"
