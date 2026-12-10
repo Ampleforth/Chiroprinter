@@ -10,7 +10,7 @@ class SipLookup : public QObject {
     Q_OBJECT
 
 public:
-    SipLookup(const QVariantMap &library, const QString &barcode, QObject *parent);
+    SipLookup(const QVariantMap &settings, const QString &barcode, QObject *parent);
     void start();
 
 signals:
@@ -22,7 +22,7 @@ private:
     void handle(QByteArray response);
     void finish(const QVariantMap &item, const QString &error);
 
-    QVariantMap m_library;
+    QVariantMap m_settings;
     QString m_barcode;
     QSslSocket m_socket;
     QTimer m_timeout;

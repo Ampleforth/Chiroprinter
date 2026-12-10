@@ -19,7 +19,7 @@ ApplicationWindow {
 
     property int mode: 0
     property int stage: 0
-    property string libraryId: ""
+    property string branchId: ""
     property var queued: []
     property var results: []
     property var selected: Object.create(null)
@@ -29,15 +29,15 @@ ApplicationWindow {
     property int countFinished: 0
     property string currentBarcode: ""
     property string batchNote: ""
-    readonly property var library: backend.libraries.find(entry => entry.id === libraryId) || ({})
-    readonly property var templates: library.templates || []
+    readonly property var branch: backend.branches.find(entry => entry.id === branchId) || ({})
+    readonly property var templates: branch.templates || []
     readonly property bool canReview: !batchBusy && results.length > 0 && results.every(row =>
         optionsFor(row.record).some(label => label.id === selected[row.barcode]))
 
-    function selectLibrary(id) {
-        if (libraryId === id)
+    function selectBranch(id) {
+        if (branchId === id)
             return
-        libraryId = id
+        branchId = id
         stage = 0
         results = []
         selected = Object.create(null)
@@ -76,7 +76,7 @@ ApplicationWindow {
     }
 
     function submit() {
-        if (!libraryId || batchBusy)
+        if (!branchId || batchBusy)
             return
         addBarcode()
         if (!queued.length)
@@ -98,7 +98,7 @@ ApplicationWindow {
             return
         }
         currentBarcode = results[countFinished].barcode
-        backend.lookup(libraryId, currentBarcode)
+        backend.lookup(branchId, currentBarcode)
     }
 
     function loadSample() {
@@ -165,19 +165,19 @@ ApplicationWindow {
     }
 
     Component.onCompleted: {
-        if (backend.libraries.length)
-            libraryId = backend.libraries[0].id
+        if (backend.branches.length)
+            branchId = backend.branches[0].id
         barcode.forceActiveFocus()
     }
 
     onClosing: function(event) {
-        if (editor.opened || libraryEditor.opened || queued.length || reviewJobs.length) {
+        if (editor.opened || branchEditor.opened || sipEditor.opened || queued.length || reviewJobs.length) {
             event.accepted = false
             quitDialog.open()
         }
     }
 
-    Shortcut { sequence: "Ctrl+L"; enabled: !win.batchBusy && !editor.opened && !libraryEditor.opened; onActivated: { win.stage = 0; win.goTo(0); barcode.selectAll() } }
+    Shortcut { sequence: "Ctrl+L"; enabled: !win.batchBusy && !editor.opened && !branchEditor.opened && !sipEditor.opened; onActivated: { win.stage = 0; win.goTo(0); barcode.selectAll() } }
     Shortcut { sequence: "Ctrl+P"; enabled: win.mode === 1; onActivated: confirmation.printLabels() }
     Shortcut { sequence: "Ctrl+Q"; onActivated: win.close() }
     Shortcut { sequence: "F1"; onActivated: shortcuts.open() }
@@ -228,22 +228,23 @@ ApplicationWindow {
             Item { Layout.fillWidth: true }
             Button { text: qsTr("Scan"); checked: win.mode < 2; onClicked: win.goTo(win.mode === 1 ? 1 : 0) }
             Button { text: qsTr("Templates"); checked: win.mode === 2; onClicked: win.goTo(2) }
-            Button { text: qsTr("Libraries"); checked: win.mode === 3; onClicked: win.goTo(3) }
+            Button { text: qsTr("Branches"); checked: win.mode === 3; onClicked: win.goTo(3) }
+            Button { objectName: "openSipSettings"; text: qsTr("SIP settings"); enabled: !win.batchBusy; onClicked: sipEditor.edit() }
         }
 
         RowLayout {
-            Label { text: qsTr("Library") }
+            Label { text: qsTr("Branch") }
             ComboBox {
-                id: librarySelect
-                objectName: "librarySelect"
+                id: branchSelect
+                objectName: "branchSelect"
                 Layout.preferredWidth: 265
-                model: backend.libraries
+                model: backend.branches
                 textRole: "name"
                 valueRole: "id"
-                currentIndex: backend.libraries.findIndex(entry => entry.id === win.libraryId)
-                displayText: win.library.name || qsTr("Choose a library")
+                currentIndex: backend.branches.findIndex(entry => entry.id === win.branchId)
+                displayText: win.branch.name || qsTr("Choose a branch")
                 enabled: !win.batchBusy && win.mode !== 1
-                onActivated: win.selectLibrary(currentValue)
+                onActivated: win.selectBranch(currentValue)
             }
         }
 
@@ -285,10 +286,10 @@ ApplicationWindow {
                                     }
                                     Caption {
                                         Layout.fillWidth: true
-                                        visible: !win.libraryId
-                                        text: qsTr("Add a library to connect to Koha.")
+                                        visible: !win.branchId
+                                        text: qsTr("Add a branch to manage its templates.")
                                     }
-                                    Button { visible: !win.libraryId; text: qsTr("Add library"); onClicked: libraryEditor.edit({}) }
+                                    Button { visible: !win.branchId; text: qsTr("Add branch"); onClicked: branchEditor.edit({}) }
                                     Item { Layout.fillHeight: true }
                                 }
                             }
@@ -327,7 +328,7 @@ ApplicationWindow {
                                         objectName: "submitBatch"
                                         Layout.alignment: Qt.AlignRight
                                         text: qsTr("Submit to Koha")
-                                        enabled: win.queued.length > 0 && !!win.libraryId
+                                        enabled: win.queued.length > 0 && !!win.branchId
                                         onClicked: win.submit()
                                     }
                                 }
@@ -546,12 +547,12 @@ ApplicationWindow {
                             Layout.fillWidth: true
                             Label { text: qsTr("Templates"); font.pixelSize: 22; font.bold: true }
                             Item { Layout.fillWidth: true }
-                            Button { objectName: "newTemplate"; text: qsTr("New template"); enabled: !!win.libraryId; onClicked: editor.edit(backend.newTemplate()) }
+                            Button { objectName: "newTemplate"; text: qsTr("New template"); enabled: !!win.branchId; onClicked: editor.edit(backend.newTemplate()) }
                         }
                         Caption {
                             visible: win.templates.length === 0
                             Layout.fillWidth: true
-                            text: win.libraryId ? qsTr("Create a template for this library.") : qsTr("Add a library before creating templates.")
+                            text: win.branchId ? qsTr("Create a template for this branch.") : qsTr("Add a branch before creating templates.")
                         }
                         ListView {
                             Layout.fillWidth: true
@@ -589,29 +590,28 @@ ApplicationWindow {
                         anchors.margins: 20
                         RowLayout {
                             Layout.fillWidth: true
-                            Label { text: qsTr("Libraries"); font.pixelSize: 22; font.bold: true }
+                            Label { text: qsTr("Branches"); font.pixelSize: 22; font.bold: true }
                             Item { Layout.fillWidth: true }
-                            Button { text: qsTr("Add library"); onClicked: libraryEditor.edit({}) }
+                            Button { text: qsTr("Add branch"); onClicked: branchEditor.edit({}) }
                         }
-                        Caption { Layout.fillWidth: true; text: qsTr("Each library has its own SIP connection and templates. SIP passwords are kept for this session.") }
+                        Caption { Layout.fillWidth: true; text: qsTr("Each branch has its own templates. All branches use the shared Koha connection in SIP settings.") }
                         ListView {
                             Layout.fillWidth: true
                             Layout.fillHeight: true
                             clip: true
-                            model: backend.libraries
+                            model: backend.branches
                             delegate: RowLayout {
-                                id: libraryRow
+                                id: branchRow
                                 required property var modelData
                                 width: ListView.view.width - 12
                                 ColumnLayout {
                                     Layout.fillWidth: true
-                                    Label { text: libraryRow.modelData.name; font.bold: true }
-                                    Caption { text: libraryRow.modelData.institution || "" }
+                                    Label { text: branchRow.modelData.name; font.bold: true }
                                 }
                                 Button {
-                                    text: qsTr("Edit connection")
+                                    text: qsTr("Rename")
                                     enabled: !backend.busy
-                                    onClicked: libraryEditor.edit(libraryRow.modelData)
+                                    onClicked: branchEditor.edit(branchRow.modelData)
                                 }
                             }
                             ScrollBar.vertical: ScrollBar {}
@@ -638,59 +638,92 @@ ApplicationWindow {
     }
 
     EditorDialog {
-        id: libraryEditor
-        title: profile.id ? qsTr("Edit library") : qsTr("Add library")
-        width: 530
-        property var profile: ({})
+        id: branchEditor
+        title: branchKey ? qsTr("Rename branch") : qsTr("Add branch")
+        width: 430
+        property string branchKey: ""
         function edit(entry) {
-            profile = entry
-            libraryName.text = entry.name || ""
-            host.text = entry.host || ""
-            port.text = String(entry.port || 6001)
-            institution.text = entry.institution || ""
-            username.text = entry.username || ""
-            password.clear()
-            tls.checked = entry.tls || false
-            checksum.checked = entry.checksum || false
+            branchKey = entry.id || ""
+            branchName.text = entry.name || ""
             open()
-            libraryName.forceActiveFocus()
+            branchName.forceActiveFocus()
         }
         function save() {
-            if (backend.saveLibrary({id: profile.id || "", name: libraryName.text.trim(), host: host.text.trim(),
-                    port: Number(port.text), institution: institution.text.trim(), username: username.text,
-                    password: password.text, tls: tls.checked, checksum: checksum.checked})) {
-                if (!win.libraryId)
-                    win.selectLibrary(backend.libraries[0].id)
+            if (backend.saveBranch({id: branchKey, name: branchName.text})) {
+                if (!win.branchId)
+                    win.selectBranch(backend.branches[0].id)
+                close()
+            }
+        }
+        contentItem: ColumnLayout {
+            Label { text: qsTr("Branch name") }
+            TextField {
+                id: branchName
+                Layout.fillWidth: true
+                Accessible.name: qsTr("Branch name")
+                onAccepted: branchEditor.save()
+            }
+            Caption { Layout.fillWidth: true; text: backend.status }
+            RowLayout {
+                Layout.alignment: Qt.AlignRight
+                Button { text: qsTr("Cancel"); onClicked: branchEditor.close() }
+                Button { text: qsTr("Save branch"); onClicked: branchEditor.save() }
+            }
+        }
+    }
+
+    EditorDialog {
+        id: sipEditor
+        objectName: "sipEditor"
+        title: qsTr("Shared Koha connection")
+        width: 530
+        function edit() {
+            const settings = backend.sipSettings
+            host.text = settings.host || ""
+            port.text = String(settings.port || 6001)
+            institution.text = settings.institution || ""
+            username.text = settings.username || ""
+            password.clear()
+            tls.checked = settings.tls || false
+            checksum.checked = settings.checksum || false
+            open()
+            if (host.text.length)
+                password.forceActiveFocus()
+            else
+                host.forceActiveFocus()
+        }
+        function save() {
+            if (backend.saveSipSettings({host: host.text, port: Number(port.text), institution: institution.text,
+                    username: username.text, password: password.text, tls: tls.checked, checksum: checksum.checked})) {
                 password.clear()
                 close()
             }
         }
         contentItem: ColumnLayout {
+            Caption { Layout.fillWidth: true; text: qsTr("All branches use this connection. The SIP password is kept for this session.") }
             GridLayout {
                 columns: 2
                 Layout.fillWidth: true
                 columnSpacing: 14
-                Label { text: qsTr("Library name") }
-                TextField { id: libraryName; Layout.fillWidth: true; Accessible.name: qsTr("Library name") }
                 Label { text: qsTr("SIP server address") }
-                TextField { id: host; Layout.fillWidth: true; Accessible.name: qsTr("SIP server address") }
+                TextField { id: host; objectName: "sipHost"; Layout.fillWidth: true; Accessible.name: qsTr("SIP server address") }
                 Label { text: qsTr("Port") }
-                TextField { id: port; Layout.fillWidth: true; Accessible.name: qsTr("Port"); validator: IntValidator { bottom: 1; top: 65535 } }
+                TextField { id: port; objectName: "sipPort"; Layout.fillWidth: true; Accessible.name: qsTr("Port"); validator: IntValidator { bottom: 1; top: 65535 } }
                 Label { text: qsTr("SIP institution code") }
-                TextField { id: institution; Layout.fillWidth: true; Accessible.name: qsTr("SIP institution code") }
+                TextField { id: institution; objectName: "sipInstitution"; Layout.fillWidth: true; Accessible.name: qsTr("SIP institution code") }
                 Label { text: qsTr("SIP username") }
-                TextField { id: username; Layout.fillWidth: true; Accessible.name: qsTr("SIP username") }
+                TextField { id: username; objectName: "sipUsername"; Layout.fillWidth: true; Accessible.name: qsTr("SIP username") }
                 Label { text: qsTr("SIP password") }
-                TextField { id: password; Layout.fillWidth: true; echoMode: TextInput.Password; Accessible.name: qsTr("SIP password") }
+                TextField { id: password; objectName: "sipPassword"; Layout.fillWidth: true; echoMode: TextInput.Password; Accessible.name: qsTr("SIP password") }
             }
             CheckBox { id: tls; text: qsTr("Use TLS") }
             CheckBox { id: checksum; text: qsTr("Use SIP checksums") }
-            Caption { Layout.fillWidth: true; text: qsTr("Use TLS when the SIP endpoint supports it. A blank password keeps the current session password.") }
+            Caption { Layout.fillWidth: true; text: qsTr("Use TLS when the SIP endpoint supports it. With the same account, a blank password keeps the current session password.") }
             Caption { Layout.fillWidth: true; text: backend.status }
             RowLayout {
                 Layout.alignment: Qt.AlignRight
-                Button { text: qsTr("Cancel"); onClicked: { password.clear(); libraryEditor.close() } }
-                Button { text: qsTr("Save library"); onClicked: libraryEditor.save() }
+                Button { text: qsTr("Cancel"); onClicked: { password.clear(); sipEditor.close() } }
+                Button { objectName: "saveSipSettings"; text: qsTr("Save SIP settings"); onClicked: sipEditor.save() }
             }
         }
     }
@@ -704,7 +737,7 @@ ApplicationWindow {
         property string draftId: ""
         property var sampleLines: []
         readonly property var sampleRecord: Object.keys(backend.item).length ? backend.item
-            : ({CS: "027.4794 ORL 2018", AJ: "The Library Book", AB: "100012345", AQ: "MAIN", AP: "MAIN",
+            : ({CS: "027.4794 ORL 2018", AJ: "The Branch Book", AB: "100012345", AQ: "MAIN", AP: "MAIN",
                 BG: "MAIN", CR: "NONFICTION", CK: "001", ZL: "STACKS"})
         readonly property var labelDraft: ({
             id: draftId, name: templateName.text.trim(), width: Number(labelWidth.text), height: Number(labelHeight.text),
@@ -767,7 +800,7 @@ ApplicationWindow {
                 TextField { id: matchCode; Layout.preferredWidth: 84; maximumLength: 2; placeholderText: "AQ"; Accessible.name: qsTr("Match SIP field") }
                 Label { text: qsTr("equals") }
                 TextField { id: matchValue; Layout.preferredWidth: 145; placeholderText: "MAIN"; Accessible.name: qsTr("Match value") }
-                Caption { Layout.fillWidth: true; text: qsTr("Leave both blank to offer this template for every item in the selected library.") }
+                Caption { Layout.fillWidth: true; text: qsTr("Leave both blank to offer this template for every item in the selected branch.") }
             }
             RowLayout {
                 Layout.fillWidth: true
@@ -901,7 +934,7 @@ ApplicationWindow {
             RowLayout {
                 Caption { Layout.fillWidth: true; text: backend.status }
                 Button { text: qsTr("Cancel"); onClicked: editor.close() }
-                Button { objectName: "saveTemplate"; text: qsTr("Save template"); onClicked: if (backend.saveTemplate(win.libraryId, editor.labelDraft)) editor.close() }
+                Button { objectName: "saveTemplate"; text: qsTr("Save template"); onClicked: if (backend.saveTemplate(win.branchId, editor.labelDraft)) editor.close() }
             }
         }
     }
@@ -916,8 +949,8 @@ ApplicationWindow {
         background: Panel {}
         standardButtons: Dialog.Cancel
         contentItem: ColumnLayout {
-            Label { text: qsTr("Destination library") }
-            ComboBox { id: destination; Layout.preferredWidth: 285; model: backend.libraries; textRole: "name"; valueRole: "id" }
+            Label { text: qsTr("Destination branch") }
+            ComboBox { id: destination; Layout.preferredWidth: 285; model: backend.branches; textRole: "name"; valueRole: "id" }
             Caption { Layout.fillWidth: true; text: backend.status }
             Button {
                 text: qsTr("Clone template")
@@ -937,7 +970,7 @@ ApplicationWindow {
         modal: true
         background: Panel {}
         standardButtons: Dialog.Yes | Dialog.Cancel
-        onAccepted: backend.removeTemplate(win.libraryId, label.id)
+        onAccepted: backend.removeTemplate(win.branchId, label.id)
     }
 
     Dialog {

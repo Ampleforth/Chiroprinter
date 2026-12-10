@@ -12,16 +12,16 @@ QByteArray checksum(const QByteArray &message) {
 }
 }
 
-SipLookup::SipLookup(const QVariantMap &library, const QString &barcode, QObject *parent)
-    : QObject(parent), m_library(library), m_barcode(barcode) {
+SipLookup::SipLookup(const QVariantMap &settings, const QString &barcode, QObject *parent)
+    : QObject(parent), m_settings(settings), m_barcode(barcode) {
     m_socket.setReadBufferSize(65536);
     m_timeout.setSingleShot(true);
     connect(&m_timeout, &QTimer::timeout, this, [this] { finish({}, tr("Koha lookup timed out.")); });
     const auto login = [this] {
-        send("9300CN" + m_library.value("username").toString().toUtf8()
-             + "|CO" + m_library.value("password").toString().toUtf8() + "|");
+        send("9300CN" + m_settings.value("username").toString().toUtf8()
+             + "|CO" + m_settings.value("password").toString().toUtf8() + "|");
     };
-    if (library.value("tls").toBool())
+    if (settings.value("tls").toBool())
         connect(&m_socket, &QSslSocket::encrypted, this, login);
     else
         connect(&m_socket, &QSslSocket::connected, this, login);
@@ -33,16 +33,16 @@ SipLookup::SipLookup(const QVariantMap &library, const QString &barcode, QObject
 
 void SipLookup::start() {
     m_timeout.start(10000);
-    const auto host = m_library.value("host").toString();
-    const auto port = m_library.value("port").toUInt();
-    if (m_library.value("tls").toBool())
+    const auto host = m_settings.value("host").toString();
+    const auto port = m_settings.value("port").toUInt();
+    if (m_settings.value("tls").toBool())
         m_socket.connectToHostEncrypted(host, port);
     else
         m_socket.connectToHost(host, port);
 }
 
 void SipLookup::send(QByteArray command) {
-    if (m_library.value("checksum").toBool()) {
+    if (m_settings.value("checksum").toBool()) {
         command += m_loggedIn ? "AY1AZ" : "AY0AZ";
         command += checksum(command);
     }
@@ -69,7 +69,7 @@ void SipLookup::receive() {
 void SipLookup::handle(QByteArray response) {
     const auto trailer = response.right(9);
     const auto sequence = m_loggedIn ? '1' : '0';
-    if (m_library.value("checksum").toBool()) {
+    if (m_settings.value("checksum").toBool()) {
         if (trailer.size() != 9 || !trailer.startsWith("AY") || trailer.at(2) != sequence
             || trailer.mid(3, 2) != "AZ" || checksum(response.chopped(4)) != trailer.right(4).toUpper()) {
             finish({}, tr("Koha returned an invalid SIP checksum or sequence."));
@@ -86,7 +86,7 @@ void SipLookup::handle(QByteArray response) {
         }
         m_loggedIn = true;
         const auto timestamp = QDateTime::currentDateTime().toString("yyyyMMdd    HHmmss").toLatin1();
-        send("17" + timestamp + "AO" + m_library.value("institution").toString().toUtf8()
+        send("17" + timestamp + "AO" + m_settings.value("institution").toString().toUtf8()
              + "|AB" + m_barcode.toUtf8() + "|AC|");
         return;
     }

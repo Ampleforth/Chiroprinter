@@ -180,10 +180,12 @@ private slots:
         QTcpServer server;
         QVERIFY(server.listen(QHostAddress::LocalHost));
         Backend backend(dir.filePath("libraries.json"));
-        QVERIFY(backend.saveLibrary({{"name", "Main"}, {"host", "127.0.0.1"}, {"port", server.serverPort()},
-                                    {"institution", "MAIN"}, {"username", "test-user"}, {"password", "test-password"}}));
-        const auto id = backend.libraries().first().toMap().value("id").toString();
-        auto run = [&](const QString &barcode, const QByteArray &reply) {
+        QVERIFY(backend.saveBranch({{"name", "Main"}}));
+        QVERIFY(backend.saveBranch({{"name", "East"}}));
+        QVERIFY(backend.saveSipSettings({{"host", "127.0.0.1"}, {"port", server.serverPort()},
+                                         {"institution", "MAIN"}, {"username", "test-user"}, {"password", "test-password"}}));
+        auto run = [&](int branch, const QString &barcode, const QByteArray &reply) {
+            const auto id = backend.branches().at(branch).toMap().value("id").toString();
             backend.lookup(id, barcode);
             QTRY_VERIFY(backend.busy());
             QTRY_VERIFY(server.hasPendingConnections());
@@ -202,10 +204,10 @@ private slots:
             QTRY_VERIFY(!backend.busy());
             socket->deleteLater();
         };
-        run("000123", "1803010120261210    120000AB000123|AJLe caf\xc3\xa9|AQMAIN|CRADULT|ZC641.5 ADA|\r");
+        run(0, "000123", "1803010120261210    120000AB000123|AJLe caf\xc3\xa9|AQMAIN|CRADULT|ZC641.5 ADA|\r");
         QCOMPARE(backend.item().value("AJ").toString(), QString::fromUtf8("Le caf\xc3\xa9"));
         QCOMPARE(backend.item().value("ZC").toString(), QString("641.5 ADA"));
-        run("000124", "1801010120261210    120000AB000124|AJ|\r");
+        run(1, "000124", "1801010120261210    120000AB000124|AJ|\r");
         QVERIFY(backend.item().isEmpty());
         QCOMPARE(backend.status(), QString("Koha could not find this barcode."));
     }
@@ -214,19 +216,21 @@ private slots:
         QTemporaryDir dir;
         const auto path = dir.filePath("libraries.json");
         Backend backend(path);
-        QVERIFY(backend.saveLibrary({{"name", "Main"}, {"port", 6001}, {"password", "test-password"}}));
-        QVERIFY(backend.saveLibrary({{"name", "East"}, {"port", 6001}}));
-        const auto first = backend.libraries()[0].toMap().value("id").toString();
-        const auto second = backend.libraries()[1].toMap().value("id").toString();
+        QVERIFY(backend.saveSipSettings({{"host", "127.0.0.1"}, {"port", 6001}, {"institution", "MAIN"},
+                                         {"username", "test-user"}, {"password", "test-password"}}));
+        QVERIFY(backend.saveBranch({{"name", "Main"}}));
+        QVERIFY(backend.saveBranch({{"name", "East"}}));
+        const auto first = backend.branches()[0].toMap().value("id").toString();
+        const auto second = backend.branches()[1].toMap().value("id").toString();
         auto label = backend.newTemplate();
         label.insert("name", "Adult fiction");
         label.insert("matchCode", "CR");
         label.insert("matchValue", "FIC");
         QVERIFY(backend.saveTemplate(first, label));
-        const auto originals = backend.libraries()[0].toMap().value("templates").toList();
+        const auto originals = backend.branches()[0].toMap().value("templates").toList();
         QVERIFY(backend.cloneTemplate(second, originals.first().toMap()));
         Backend restored(path);
-        const auto copies = restored.libraries()[1].toMap().value("templates").toList();
+        const auto copies = restored.branches()[1].toMap().value("templates").toList();
         auto copy = copies.first().toMap();
         QCOMPARE(copy.value("lines"), originals.first().toMap().value("lines"));
         QVERIFY(copy.value("id") != originals.first().toMap().value("id"));
@@ -238,7 +242,27 @@ private slots:
         file.close();
         copy.insert("name", "East fiction");
         QVERIFY(restored.saveTemplate(second, copy));
-        QCOMPARE(restored.libraries()[0].toMap().value("templates").toList(), originals);
+        QCOMPARE(restored.branches()[0].toMap().value("templates").toList(), originals);
+    }
+
+    void migratesPerLibrarySettings() {
+        QTemporaryDir dir;
+        const auto path = dir.filePath("libraries.json");
+        QVERIFY(write(path, R"([
+            {"id":"main","name":"Main","host":"127.0.0.1","port":6001,"institution":"MAIN",
+             "username":"test-user","templates":[{"id":"old","name":"Spine"}]},
+            {"id":"east","name":"East","host":"127.0.0.2","port":6002,"templates":[]}
+        ])"));
+        Backend backend(path);
+        QCOMPARE(backend.branches().size(), 2);
+        QCOMPARE(backend.sipSettings().value("host").toString(), QString("127.0.0.1"));
+        QVERIFY(backend.saveBranch({{"id", "east"}, {"name", "East Branch"}}));
+        Backend restored(path);
+        QCOMPARE(restored.sipSettings().value("port").toInt(), 6001);
+        QCOMPARE(restored.branches().last().toMap().value("name").toString(), QString("East Branch"));
+        QVERIFY(!restored.branches().last().toMap().contains("host"));
+        const auto labels = restored.branches().first().toMap().value("templates").toList();
+        QCOMPARE(labels.first().toMap().value("id").toString(), QString("old"));
     }
 
     void resolvesAndPrintsReviewedLabel() {
@@ -542,8 +566,8 @@ private slots:
         QTest::keyClick(window, Qt::Key_Escape);
         QTRY_VERIFY(!help->property("visible").toBool());
 
-        QVERIFY(backend.saveLibrary({{"name", "Test library"}, {"port", 6001}}));
-        QVERIFY(window->setProperty("libraryId", backend.libraries().first().toMap().value("id")));
+        QVERIFY(backend.saveBranch({{"name", "Test branch"}}));
+        QVERIFY(window->setProperty("branchId", backend.branches().first().toMap().value("id")));
         QVERIFY(window->setProperty("mode", 2));
         auto press = [&](const QString &name) {
             auto *button = item(window->contentItem(), name);
@@ -566,7 +590,7 @@ private slots:
         QTest::keyClick(window, Qt::Key_I);
         QTest::keyClick(window, Qt::Key_C);
         press("saveTemplate");
-        const auto saved = backend.libraries().first().toMap().value("templates").toList();
+        const auto saved = backend.branches().first().toMap().value("templates").toList();
         QCOMPARE(saved.size(), 1);
         const auto lines = saved.first().toMap().value("lines").toList();
         QCOMPARE(lines.size(), 2);
@@ -575,13 +599,21 @@ private slots:
         QTRY_VERIFY(!editor->property("visible").toBool());
         QTcpServer koha;
         QVERIFY(koha.listen(QHostAddress::LocalHost));
-        auto profile = backend.libraries().first().toMap();
-        profile.insert("host", "127.0.0.1");
-        profile.insert("port", koha.serverPort());
-        profile.insert("institution", "MAIN");
-        profile.insert("username", "test-user");
-        profile.insert("password", "test-password");
-        QVERIFY(backend.saveLibrary(profile));
+        press("openSipSettings");
+        auto *sipEditor = window->findChild<QObject *>("sipEditor");
+        QVERIFY(sipEditor);
+        QTRY_VERIFY(sipEditor->property("opened").toBool());
+        const QMap<QString, QString> sipFields = {{"sipHost", "127.0.0.1"}, {"sipPort", QString::number(koha.serverPort())},
+                                                  {"sipInstitution", "MAIN"}, {"sipUsername", "test-user"},
+                                                  {"sipPassword", "test-password"}};
+        for (auto it = sipFields.cbegin(); it != sipFields.cend(); ++it) {
+            auto *field = item(window->contentItem(), it.key());
+            QVERIFY(field);
+            QVERIFY(field->setProperty("text", it.value()));
+        }
+        press("saveSipSettings");
+        QTRY_VERIFY(!sipEditor->property("visible").toBool());
+        QCOMPARE(backend.sipSettings().value("port").toInt(), int(koha.serverPort()));
         QVERIFY(QMetaObject::invokeMethod(window, "resetBatch"));
         for (int i = 0; i < 10; ++i) {
             QVERIFY(barcode->setProperty("text", QString::number(1000 + i)));

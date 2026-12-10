@@ -2,13 +2,13 @@
 
 #include <QObject>
 #include <QVariant>
-#include <QHash>
 
 class SipLookup;
 
 class Backend : public QObject {
     Q_OBJECT
-    Q_PROPERTY(QVariantList libraries READ libraries NOTIFY librariesChanged)
+    Q_PROPERTY(QVariantMap sipSettings READ sipSettings NOTIFY sipSettingsChanged)
+    Q_PROPERTY(QVariantList branches READ branches NOTIFY branchesChanged)
     Q_PROPERTY(QVariantMap item READ item NOTIFY lookupChanged)
     Q_PROPERTY(QString status READ status NOTIFY statusChanged)
     Q_PROPERTY(bool busy READ busy NOTIFY lookupChanged)
@@ -17,17 +17,19 @@ class Backend : public QObject {
 public:
     explicit Backend(const QString &storagePath = {}, QObject *parent = nullptr);
 
-    QVariantList libraries() const { return m_libraries; }
+    QVariantMap sipSettings() const { return m_sipSettings; }
+    QVariantList branches() const { return m_branches; }
     QVariantMap item() const { return m_item; }
     QString status() const { return m_status; }
     bool busy() const { return m_lookup != nullptr; }
     QStringList fonts() const;
 
-    Q_INVOKABLE bool saveLibrary(const QVariantMap &library);
-    Q_INVOKABLE bool saveTemplate(const QString &libraryId, const QVariantMap &label);
-    Q_INVOKABLE bool cloneTemplate(const QString &libraryId, const QVariantMap &label);
-    Q_INVOKABLE bool removeTemplate(const QString &libraryId, const QString &id);
-    Q_INVOKABLE void lookup(const QString &libraryId, const QString &barcode);
+    Q_INVOKABLE bool saveSipSettings(const QVariantMap &settings);
+    Q_INVOKABLE bool saveBranch(const QVariantMap &branch);
+    Q_INVOKABLE bool saveTemplate(const QString &branchId, const QVariantMap &label);
+    Q_INVOKABLE bool cloneTemplate(const QString &branchId, const QVariantMap &label);
+    Q_INVOKABLE bool removeTemplate(const QString &branchId, const QString &id);
+    Q_INVOKABLE void lookup(const QString &branchId, const QString &barcode);
     Q_INVOKABLE void clearItem();
     Q_INVOKABLE void demo();
     Q_INVOKABLE QVariantMap newTemplate() const;
@@ -37,18 +39,21 @@ public:
     Q_INVOKABLE bool printBatch(const QVariantList &jobs);
 
 signals:
-    void librariesChanged();
+    void branchesChanged();
+    void sipSettingsChanged();
     void lookupChanged();
     void lookupFinished(const QVariantMap &item, const QString &error);
     void statusChanged();
 
 private:
-    bool commit(const QVariantList &libraries);
+    bool commit(const QVariantList &branches, const QVariantMap &sipSettings);
     void report(const QString &message);
     QString m_storagePath;
-    QVariantList m_libraries;
+    QVariantList m_branches;
     QVariantMap m_item;
-    QHash<QString, QString> m_passwords;
+    QVariantMap m_sipSettings;
+    QString m_password;
+    bool m_passwordSet = false;
     QString m_status;
     SipLookup *m_lookup = nullptr;
 };

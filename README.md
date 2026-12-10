@@ -11,22 +11,24 @@ bin/test
 ./build/chiroprinter
 ```
 
-Choose **Try a sample** to try the review workflow without a Koha connection. Use **Libraries** and **Templates** to set up reusable labels.
+Choose **Try a sample** to try the review workflow without a Koha connection. Use **Branches** and **Templates** to set up reusable labels.
 
 ## Set up Koha
 
-1. Add a library profile. Enter its SIP server hostname, port, institution code, SIP account username, and password. The profile and templates are saved for the current OS user. Enter the password again after restarting the app.
+1. Open **SIP settings** and enter the shared server hostname, port, institution code, SIP username, and password. All branches use this connection. Add your branches under **Branches**. The connection details, branches, and templates are saved for the current OS user. Enter the SIP password again after restarting the app.
 2. Ask the Koha administrator which fields the SIP Item Information reply exposes. The app uses SIP2 login (`93`) and Item Information (`17`) over TCP, with UTF-8, pipe-separated fields, and carriage-return termination. Enable **Use TLS** for a TLS endpoint and **Use SIP checksums** when the account requires them. Use plain TCP only on a trusted network or through an encrypted tunnel. Koha can optionally update the last-seen date on Item Information requests according to its SIP account settings.
 3. Map the call number if Koha does not already return it. The starter template expects `CS`. In a Koha version using XML configuration, the administrator can add an item-field mapping such as `<item_field field="CS" code="itemcallnumber" />` to the SIP account. For shelving location, use the actual code supplied by the account. For example, a custom `ZL` field can carry `location`. `AQ` and `AP` are the permanent and current locations as configured by Koha.
 4. In **Templates**, create a label and set its physical size in millimeters. Each line can use fixed text, a common SIP field, or a custom code. Set the font family, size, and weight independently. **Split words** places each whitespace-separated part on its own line. Add and reorder lines as needed.
-5. Optionally set a filter by entering a SIP field and an exact value. The comparison ignores case. Blank filters make a template available for any item scanned under the selected library. Use **Clone** to make an independent copy in another library and adjust its filter or formatting there.
+5. Optionally set a filter by entering a SIP field and an exact value. The comparison ignores case. Blank filters make a template available for any item scanned under the selected branch. Use **Clone** to make an independent copy in another branch and adjust its filter or formatting there.
+
+Upgrading from an earlier build keeps existing templates with their branches. If multiple SIP connections were configured, the first profile with a server address supplies the shared settings. Review those settings before scanning.
 
 See the [Koha SIP2 manual](https://koha-community.org/manual/latest/en/html/apis_protocols.html#sip2) for server and account setup.
 
 ## Review and print
 
 1. Set the scanner to act as a keyboard and send Enter after each barcode. When the queue is ready, select **Submit to Koha**. The app looks up each barcode and displays its title and Koha locations.
-2. Choose a matching template from each item's dropdown. If a lookup fails or an item has no matching templates, correct the library or template settings and retry, or remove that item from the batch.
+2. Choose a matching template from each item's dropdown. If a lookup fails or an item has no matching templates, correct the SIP settings or branch templates and retry, or remove that item from the batch.
 3. Select **Review labels**. Check each preview and make any final edits. These edits apply to this batch. If Koha omits a field, you can fill it in during review.
 4. Select **Print batch** to send all reviewed labels in scan order as one print job. Use **New batch** to clear the queue and start again.
 

@@ -95,12 +95,30 @@ Backend::Backend(const QString &storagePath, QObject *parent)
         return;
     if (file.open(QIODevice::ReadOnly)) {
         const auto config = QJsonDocument::fromJson(file.readAll());
+        if (config.isObject()) {
+            const auto settings = config.toVariant().toMap();
+            m_branches = settings.value("branches").toList();
+            m_sipSettings = settings.value("sip").toMap();
+            return;
+        }
         if (config.isArray()) {
-            m_libraries = config.toVariant().toList();
+            // Preserve every branch and template from the earlier per-library layout.
+            const auto legacy = config.toVariant().toList();
+            for (const auto &row : legacy) {
+                const auto entry = row.toMap();
+                m_branches.append(QVariantMap{{"id", entry.value("id")}, {"name", entry.value("name")},
+                                              {"templates", entry.value("templates")}});
+                if (m_sipSettings.isEmpty() && !entry.value("host").toString().isEmpty()) {
+                    for (const auto *key : {"host", "port", "institution", "username", "tls", "checksum"})
+                        m_sipSettings.insert(key, entry.value(key));
+                }
+            }
+            if (!m_sipSettings.isEmpty())
+                report(tr("Existing branches were imported. Review the shared connection in SIP settings."));
             return;
         }
     }
-    report(tr("The library settings file could not be read."));
+    report(tr("The settings file could not be read."));
 }
 
 QStringList Backend::fonts() const {
@@ -112,50 +130,69 @@ void Backend::report(const QString &message) {
     emit statusChanged();
 }
 
-bool Backend::commit(const QVariantList &libraries) {
+bool Backend::commit(const QVariantList &branches, const QVariantMap &sipSettings) {
     QDir dir = QFileInfo(m_storagePath).absoluteDir();
     QSaveFile file(m_storagePath);
     file.setDirectWriteFallback(false);
-    const auto data = QJsonDocument::fromVariant(libraries).toJson();
+    const auto data = QJsonDocument::fromVariant(QVariantMap{{"branches", branches}, {"sip", sipSettings}}).toJson();
     if (!dir.mkpath(".") || !file.open(QIODevice::WriteOnly) || file.write(data) != data.size() || !file.commit()) {
-        report(tr("Could not save library settings: %1").arg(file.errorString()));
+        report(tr("Could not save settings: %1").arg(file.errorString()));
         return false;
     }
-    m_libraries = libraries;
-    emit librariesChanged();
+    const bool changedBranches = m_branches != branches;
+    const bool changedSip = m_sipSettings != sipSettings;
+    m_branches = branches;
+    m_sipSettings = sipSettings;
+    if (changedBranches)
+        emit branchesChanged();
+    if (changedSip)
+        emit sipSettingsChanged();
     return true;
 }
 
-bool Backend::saveLibrary(const QVariantMap &library) {
-    if (library.value("name").toString().trimmed().isEmpty()) {
-        report(tr("Enter a library name."));
+bool Backend::saveSipSettings(const QVariantMap &settings) {
+    const auto host = settings.value("host").toString().trimmed();
+    const auto institution = settings.value("institution").toString().trimmed();
+    const auto username = settings.value("username").toString();
+    const auto password = settings.value("password").toString();
+    const int port = settings.value("port").toInt();
+    if (host.isEmpty() || institution.isEmpty() || username.isEmpty() || port < 1 || port > 65535
+        || !safeValue(host) || !safeValue(institution) || !safeValue(username) || !safeValue(password)) {
+        report(tr("Enter a server, valid port, institution and username. SIP values cannot contain line breaks or pipes."));
         return false;
     }
-    const int port = library.value("port").toInt();
-    if (port < 1 || port > 65535 || !safeValue(library.value("institution").toString())
-        || !safeValue(library.value("username").toString()) || !safeValue(library.value("password").toString())) {
-        report(tr("Check the port, institution and SIP credentials. SIP values cannot contain line breaks or pipes."));
+    const QVariantMap sip = {{"host", host}, {"port", port}, {"institution", institution}, {"username", username},
+                             {"tls", settings.value("tls").toBool()}, {"checksum", settings.value("checksum").toBool()}};
+    const bool sameAccount = sip.value("host") == m_sipSettings.value("host")
+        && sip.value("port") == m_sipSettings.value("port") && sip.value("username") == m_sipSettings.value("username")
+        && sip.value("institution") == m_sipSettings.value("institution");
+    if (!commit(m_branches, sip))
+        return false;
+    if (!password.isEmpty() || !sameAccount || !m_passwordSet)
+        m_password = password;
+    m_passwordSet = true;
+    report(tr("SIP settings saved."));
+    return true;
+}
+
+bool Backend::saveBranch(const QVariantMap &branch) {
+    const auto name = branch.value("name").toString().trimmed();
+    if (name.isEmpty()) {
+        report(tr("Enter a branch name."));
         return false;
     }
-    auto libraries = m_libraries;
-    auto entry = library;
-    const auto index = findId(libraries, library.value("id").toString());
-    entry.remove("password");
+    auto branches = m_branches;
+    const auto index = findId(branches, branch.value("id").toString());
     if (index < 0) {
-        entry.insert("id", id());
-        entry.insert("templates", QVariantList{});
-        libraries.append(entry);
+        branches.append(QVariantMap{{"id", id()}, {"name", name}, {"templates", QVariantList{}}});
     } else {
-        entry.insert("templates", libraries[index].toMap().value("templates"));
-        libraries[index] = entry;
+        auto entry = branches[index].toMap();
+        entry.insert("name", name);
+        branches[index] = entry;
     }
-    if (!commit(libraries))
+    if (!commit(branches, m_sipSettings))
         return false;
-    const auto key = entry.value("id").toString();
-    const auto password = library.value("password").toString();
-    if (!password.isEmpty() || !m_passwords.contains(key))
-        m_passwords.insert(key, password);
-    report(tr("Library saved."));
+    report(tr("Branch saved."));
     return true;
 }
 
@@ -166,10 +203,10 @@ QVariantMap Backend::newTemplate() const {
                                                {"points", 10}, {"bold", false}, {"split", true}}}}};
 }
 
-bool Backend::saveTemplate(const QString &libraryId, const QVariantMap &label) {
-    auto libraries = m_libraries;
-    const auto libraryIndex = findId(libraries, libraryId);
-    if (libraryIndex < 0)
+bool Backend::saveTemplate(const QString &branchId, const QVariantMap &label) {
+    auto branches = m_branches;
+    const auto branchIndex = findId(branches, branchId);
+    if (branchIndex < 0)
         return false;
     const auto lines = label.value("lines").toList();
     if (label.value("name").toString().trimmed().isEmpty() || !dimensions(label).isValid() || lines.isEmpty()) {
@@ -190,8 +227,8 @@ bool Backend::saveTemplate(const QString &libraryId, const QVariantMap &label) {
             return false;
         }
     }
-    auto library = libraries[libraryIndex].toMap();
-    auto templates = library.value("templates").toList();
+    auto branch = branches[branchIndex].toMap();
+    auto templates = branch.value("templates").toList();
     auto entry = label;
     const auto index = findId(templates, label.value("id").toString());
     if (index < 0) {
@@ -200,35 +237,35 @@ bool Backend::saveTemplate(const QString &libraryId, const QVariantMap &label) {
     } else {
         templates[index] = entry;
     }
-    library.insert("templates", templates);
-    libraries[libraryIndex] = library;
-    if (!commit(libraries))
+    branch.insert("templates", templates);
+    branches[branchIndex] = branch;
+    if (!commit(branches, m_sipSettings))
         return false;
     report(tr("Template saved."));
     return true;
 }
 
-bool Backend::cloneTemplate(const QString &libraryId, const QVariantMap &label) {
+bool Backend::cloneTemplate(const QString &branchId, const QVariantMap &label) {
     auto copy = label;
     copy.remove("id");
     copy.insert("name", tr("%1 (copy)").arg(label.value("name").toString()));
-    return saveTemplate(libraryId, copy);
+    return saveTemplate(branchId, copy);
 }
 
-bool Backend::removeTemplate(const QString &libraryId, const QString &id) {
-    auto libraries = m_libraries;
-    const auto libraryIndex = findId(libraries, libraryId);
-    if (libraryIndex < 0)
+bool Backend::removeTemplate(const QString &branchId, const QString &id) {
+    auto branches = m_branches;
+    const auto branchIndex = findId(branches, branchId);
+    if (branchIndex < 0)
         return false;
-    auto library = libraries[libraryIndex].toMap();
-    auto templates = library.value("templates").toList();
+    auto branch = branches[branchIndex].toMap();
+    auto templates = branch.value("templates").toList();
     const auto index = findId(templates, id);
     if (index < 0)
         return false;
     templates.removeAt(index);
-    library.insert("templates", templates);
-    libraries[libraryIndex] = library;
-    if (!commit(libraries))
+    branch.insert("templates", templates);
+    branches[branchIndex] = branch;
+    if (!commit(branches, m_sipSettings))
         return false;
     report(tr("Template deleted."));
     return true;
@@ -239,13 +276,13 @@ void Backend::clearItem() {
     emit lookupChanged();
 }
 
-void Backend::lookup(const QString &libraryId, const QString &input) {
+void Backend::lookup(const QString &branchId, const QString &input) {
     if (busy())
         return;
     clearItem();
-    const auto index = findId(m_libraries, libraryId);
+    const auto index = findId(m_branches, branchId);
     if (index < 0) {
-        report(tr("Choose a library before scanning."));
+        report(tr("Choose a branch before scanning."));
         emit lookupFinished({}, m_status);
         return;
     }
@@ -255,21 +292,20 @@ void Backend::lookup(const QString &libraryId, const QString &input) {
         emit lookupFinished({}, m_status);
         return;
     }
-    auto library = m_libraries[index].toMap();
-    if (library.value("host").toString().isEmpty() || library.value("username").toString().isEmpty()
-        || library.value("institution").toString().isEmpty()) {
-        report(tr("Set the SIP server, institution and username in Libraries."));
+    if (m_sipSettings.value("host").toString().isEmpty()) {
+        report(tr("Configure the shared connection in SIP settings."));
         emit lookupFinished({}, m_status);
         return;
     }
-    if (!m_passwords.contains(libraryId)) {
-        report(tr("Open Libraries and save the SIP password for this session."));
+    if (!m_passwordSet) {
+        report(tr("Open SIP settings and enter the password for this session."));
         emit lookupFinished({}, m_status);
         return;
     }
-    library.insert("password", m_passwords.value(libraryId));
+    auto settings = m_sipSettings;
+    settings.insert("password", m_password);
     report(tr("Looking up %1…").arg(barcode));
-    m_lookup = new SipLookup(library, barcode, this);
+    m_lookup = new SipLookup(settings, barcode, this);
     connect(m_lookup, &SipLookup::finished, this, [this](const QVariantMap &item, const QString &error) {
         m_lookup = nullptr;
         m_item = item;
