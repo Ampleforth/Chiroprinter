@@ -1,0 +1,51 @@
+# Chiroprinter
+
+Chiroprinter helps library catalogers print book spine labels from Koha. Scan an item barcode, choose a matching template, review the populated label, and print through the system print dialog.
+
+## Run on Omarchy
+
+Install CMake, a C++17 compiler, Qt 6 Base, Qt 6 Declarative, and Qt SVG. From the repository root:
+
+```sh
+bin/test
+./build/chiroprinter
+```
+
+Choose **Try a sample** to try the review workflow without a Koha connection. Use **Libraries** and **Templates** to set up reusable labels.
+
+## Set up Koha
+
+1. Add a library profile. Enter its SIP server hostname, port, institution code, SIP account username, and password. The profile and templates are saved for the current OS user. Enter the password again after restarting the app.
+2. Ask the Koha administrator which fields the SIP Item Information reply exposes. The app uses SIP2 login (`93`) and Item Information (`17`) over TCP, with UTF-8, pipe-separated fields, and carriage-return termination. Enable **Use TLS** for a TLS endpoint and **Use SIP checksums** when the account requires them. Use plain TCP only on a trusted network or through an encrypted tunnel. Koha can optionally update the last-seen date on Item Information requests according to its SIP account settings.
+3. Map the call number if Koha does not already return it. The starter template expects `CS`. In a Koha version using XML configuration, the administrator can add an item-field mapping such as `<item_field field="CS" code="itemcallnumber" />` to the SIP account. For shelving location, use the actual code supplied by the account. For example, a custom `ZL` field can carry `location`. `AQ` and `AP` are the permanent and current locations as configured by Koha.
+4. In **Templates**, create a label and set its physical size in millimeters. Each line can use fixed text, a common SIP field, or a custom code. Set the font family, size, and weight independently. **Split words** places each whitespace-separated part on its own line. Add and reorder lines as needed.
+5. Optionally set a filter by entering a SIP field and an exact value. The comparison ignores case. Blank filters make a template available for any item scanned under the selected library. Use **Clone** to make an independent copy in another library and adjust its filter or formatting there.
+
+See the [Koha SIP2 manual](https://koha-community.org/manual/latest/en/html/apis_protocols.html#sip2) for server and account setup.
+
+## Review and print
+
+Set the scanner to act as a keyboard and send Enter after the barcode. Choose a matching template and review the generated label. Edit any text in the confirmation screen. These edits apply to the current print job. If Koha omits a field, enter its value in review. If text exceeds the label, shorten it or change the template. Use **New scan** to start the next item.
+
+Chiroprinter prints one label at actual size, at the top-left of the printer’s available area, with a 2 mm design inset. Select the matching stock size in the printer driver. On a larger page, the label keeps its template dimensions. Test a single label on the target stock before production use.
+
+| Shortcut | Action |
+| --- | --- |
+| Enter | Look up the barcode |
+| Ctrl+L | Focus and select the barcode |
+| Ctrl+P | Open print dialog from review |
+| Ctrl+Q | Quit |
+| F1 | Show shortcuts |
+
+## Build on Windows
+
+Use Qt 6.8 or later for MSVC 2022, Visual Studio Build Tools, CMake, and Ninja. Run these from a Visual Studio developer prompt with Qt's `bin` directory on `PATH`.
+
+```powershell
+qt-cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+cmake --build build
+ctest --test-dir build --output-on-failure
+windeployqt --release --qmldir src build\chiroprinter.exe
+```
+
+Run `build\chiroprinter.exe`. For distribution, deploy into a clean folder and test on a Windows machine without a Qt development installation. Use the Windows printer driver's stock and margin settings. [Qt Windows deployment documentation](https://doc.qt.io/qt-6/windows-deployment.html)

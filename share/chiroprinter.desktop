@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Chiroprinter
+Comment=Print Koha spine labels
+Exec=chiroprinter %f
+Icon=chiroprinter
+Terminal=false
+Categories=Utility;
+StartupWMClass=chiroprinter

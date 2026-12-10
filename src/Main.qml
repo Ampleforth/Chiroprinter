@@ -1,0 +1,763 @@
+import QtQuick
+import QtQuick.Controls
+import QtQuick.Controls.Material
+import QtQuick.Layouts
+
+ApplicationWindow {
+    id: win
+    width: 1120
+    height: 760
+    minimumWidth: 820
+    minimumHeight: 590
+    visible: true
+    title: qsTr("Chiroprinter")
+    color: theme.background
+    Material.theme: theme.light ? Material.Light : Material.Dark
+    Material.accent: theme.accent
+    Material.background: theme.background
+    Material.foreground: theme.foreground
+
+    property int mode: 0
+    property string libraryId: ""
+    property string chosenId: ""
+    property bool sample: false
+    readonly property var library: backend.libraries.find(entry => entry.id === libraryId) || ({})
+    readonly property var templates: library.templates || []
+    readonly property var matches: Object.keys(backend.item).length === 0 ? []
+        : sample && templates.length === 0 ? [Object.assign(backend.newTemplate(), {id: "sample", name: qsTr("Sample spine label")})]
+        : backend.matchingTemplates(templates, backend.item)
+    readonly property var chosen: matches.find(entry => entry.id === chosenId) || null
+
+    function selectLibrary(id) {
+        libraryId = id
+        resetScan()
+    }
+
+    function resetScan() {
+        sample = false
+        chosenId = ""
+        barcode.clear()
+        backend.clearItem()
+        if (mode === 0)
+            barcode.forceActiveFocus()
+    }
+
+    function scan() {
+        sample = false
+        chosenId = ""
+        backend.lookup(libraryId, barcode.text)
+    }
+
+    function review(label) {
+        chosenId = label.id
+        confirmation.reset(label, backend.resolve(label, backend.item))
+        mode = 1
+    }
+
+    function goTo(page) {
+        mode = page
+        if (page === 0)
+            barcode.forceActiveFocus()
+    }
+
+    Component.onCompleted: {
+        if (backend.libraries.length)
+            libraryId = backend.libraries[0].id
+        barcode.forceActiveFocus()
+    }
+
+    onClosing: function(event) {
+        if (editor.opened || libraryEditor.opened || mode === 1) {
+            event.accepted = false
+            quitDialog.open()
+        }
+    }
+
+    Shortcut { sequence: "Ctrl+L"; enabled: !backend.busy && !editor.opened && !libraryEditor.opened; onActivated: { win.goTo(0); barcode.selectAll() } }
+    Shortcut { sequence: "Ctrl+P"; enabled: win.mode === 1 && confirmation.rendered.fits; onActivated: confirmation.printLabel() }
+    Shortcut { sequence: "Ctrl+Q"; onActivated: win.close() }
+    Shortcut { sequence: "F1"; onActivated: shortcuts.open() }
+
+    component Caption: Label {
+        opacity: 0.78
+        wrapMode: Text.Wrap
+    }
+
+    component Panel: Rectangle {
+        color: Qt.tint(theme.background, Qt.alpha(theme.foreground, 0.045))
+        border.color: Qt.alpha(theme.foreground, 0.16)
+        radius: theme.radius
+    }
+
+    component LabelPreview: Item {
+        property var rendered: ({})
+        implicitWidth: 205
+        implicitHeight: 250
+        Image {
+            anchors.centerIn: parent
+            source: parent.rendered.image || ""
+            width: Math.min(parent.width, implicitWidth * Math.min(2, parent.height / Math.max(1, implicitHeight)))
+            height: parent.height
+            fillMode: Image.PreserveAspectFit
+            cache: false
+        }
+    }
+
+    component EditorDialog: Dialog {
+        anchors.centerIn: Overlay.overlay
+        modal: true
+        closePolicy: Popup.NoAutoClose
+        Material.roundedScale: theme.radius
+        background: Panel {}
+    }
+
+    ColumnLayout {
+        anchors.fill: parent
+        anchors.margins: 26
+        spacing: 14
+        LayoutMirroring.enabled: Qt.application.layoutDirection === Qt.RightToLeft
+        LayoutMirroring.childrenInherit: true
+
+        RowLayout {
+            Layout.fillWidth: true
+            Label { text: qsTr("Chiroprinter"); font.pixelSize: 26; font.bold: true }
+            Item { Layout.fillWidth: true }
+            Button { text: qsTr("Scan"); checked: win.mode < 2; onClicked: win.goTo(win.mode === 1 ? 1 : 0) }
+            Button { text: qsTr("Templates"); checked: win.mode === 2; onClicked: win.goTo(2) }
+            Button { text: qsTr("Libraries"); checked: win.mode === 3; onClicked: win.goTo(3) }
+        }
+
+        RowLayout {
+            Label { text: qsTr("Library") }
+            ComboBox {
+                id: librarySelect
+                objectName: "librarySelect"
+                Layout.preferredWidth: 265
+                model: backend.libraries
+                textRole: "name"
+                valueRole: "id"
+                currentIndex: backend.libraries.findIndex(entry => entry.id === win.libraryId)
+                displayText: win.library.name || qsTr("Choose a library")
+                enabled: !backend.busy && win.mode !== 1
+                onActivated: win.selectLibrary(currentValue)
+            }
+        }
+
+        StackLayout {
+            currentIndex: win.mode
+            Layout.fillWidth: true
+            Layout.fillHeight: true
+
+            Item {
+                RowLayout {
+                    anchors.fill: parent
+                    spacing: 18
+                    Panel {
+                        Layout.preferredWidth: 390
+                        Layout.fillHeight: true
+                        ColumnLayout {
+                            anchors.fill: parent
+                            anchors.margins: 20
+                            Label { text: qsTr("Scan a book"); font.pixelSize: 22; font.bold: true }
+                            Caption { Layout.fillWidth: true; text: qsTr("Scan the item barcode or type it and press Enter.") }
+                            TextField {
+                                id: barcode
+                                objectName: "barcode"
+                                Layout.fillWidth: true
+                                placeholderText: qsTr("Item barcode")
+                                enabled: !backend.busy
+                                selectByMouse: true
+                                onAccepted: win.scan()
+                            }
+                            RowLayout {
+                                Button { text: qsTr("Look up"); enabled: !backend.busy && barcode.text.trim().length > 0; onClicked: win.scan() }
+                                Button { text: qsTr("Try a sample"); enabled: !backend.busy; onClicked: { win.sample = true; backend.demo() } }
+                            }
+                            BusyIndicator { running: backend.busy; visible: running }
+                            Caption {
+                                Layout.fillWidth: true
+                                visible: !win.libraryId
+                                text: qsTr("Add a library to connect to Koha.")
+                            }
+                            Button { visible: !win.libraryId; text: qsTr("Add library"); onClicked: libraryEditor.edit({}) }
+                            Item { Layout.fillHeight: true }
+                        }
+                    }
+
+                    Panel {
+                        Layout.fillWidth: true
+                        Layout.fillHeight: true
+                        ColumnLayout {
+                            anchors.fill: parent
+                            anchors.margins: 20
+                            Label { text: qsTr("Choose a template"); font.pixelSize: 22; font.bold: true }
+                            Label {
+                                Layout.fillWidth: true
+                                text: backend.item.AJ || ""
+                                visible: text.length > 0
+                                font.bold: true
+                                wrapMode: Text.Wrap
+                            }
+                            Caption {
+                                Layout.fillWidth: true
+                                visible: Boolean(backend.item.AB)
+                                text: qsTr("Barcode %1  ·  Permanent location %2  ·  Current location %3")
+                                    .arg(backend.item.AB || "—").arg(backend.item.AQ || "—").arg(backend.item.AP || "—")
+                            }
+                            Caption {
+                                Layout.fillWidth: true
+                                visible: win.matches.length === 0
+                                text: backend.item.AB ? qsTr("No templates match this item. Check the library’s template rules.")
+                                                      : qsTr("Matching templates appear after a lookup.")
+                            }
+                            ListView {
+                                Layout.fillWidth: true
+                                Layout.fillHeight: true
+                                clip: true
+                                model: win.matches
+                                delegate: ItemDelegate {
+                                    required property var modelData
+                                    width: ListView.view.width
+                                    objectName: "matchingTemplate"
+                                    text: modelData.name
+                                    onClicked: win.review(modelData)
+                                }
+                                ScrollBar.vertical: ScrollBar {}
+                            }
+                        }
+                    }
+                }
+            }
+
+            Item {
+                id: confirmation
+                property var label: ({})
+                property var lines: []
+                readonly property var rendered: backend.preview(label, lines)
+                function reset(template, resolved) {
+                    label = template
+                    reviewRows.clear()
+                    for (const line of resolved)
+                        reviewRows.append(line)
+                    refresh()
+                }
+                function refresh() {
+                    const collected = []
+                    for (let i = 0; i < reviewRows.count; ++i) {
+                        const row = reviewRows.get(i)
+                        collected.push({text: row.text, font: row.font, points: row.points, bold: row.bold})
+                    }
+                    lines = collected
+                }
+                function printLabel() {
+                    return backend.print(label, lines)
+                }
+                ListModel { id: reviewRows }
+                RowLayout {
+                    anchors.fill: parent
+                    spacing: 18
+                    Panel {
+                        Layout.fillWidth: true
+                        Layout.fillHeight: true
+                        ColumnLayout {
+                            anchors.fill: parent
+                            anchors.margins: 20
+                            Label { text: qsTr("Review label"); font.pixelSize: 22; font.bold: true }
+                            Caption { Layout.fillWidth: true; text: confirmation.label.name || "" }
+                            ListView {
+                                Layout.fillWidth: true
+                                Layout.fillHeight: true
+                                model: reviewRows
+                                clip: true
+                                spacing: 8
+                                delegate: ColumnLayout {
+                                    id: reviewLine
+                                    required property int index
+                                    required property string code
+                                    required property string text
+                                    required property bool missing
+                                    width: ListView.view.width - 14
+                                    Label { text: reviewLine.code ? win.fieldName(reviewLine.code) : qsTr("Fixed text") }
+                                    Caption {
+                                        text: qsTr("Koha did not return this field. You can enter it here.")
+                                        visible: reviewLine.missing && editLine.text.trim().length === 0
+                                        Layout.fillWidth: true
+                                    }
+                                    TextArea {
+                                        id: editLine
+                                        objectName: "reviewText"
+                                        Layout.fillWidth: true
+                                        text: reviewLine.text
+                                        wrapMode: TextEdit.Wrap
+                                        selectByMouse: true
+                                        onTextChanged: if (reviewLine.index < reviewRows.count && text !== reviewLine.text) {
+                                            reviewRows.setProperty(reviewLine.index, "text", text)
+                                            confirmation.refresh()
+                                        }
+                                    }
+                                }
+                                ScrollBar.vertical: ScrollBar {}
+                            }
+                            RowLayout {
+                                Button { text: qsTr("Choose another template"); onClicked: win.goTo(0) }
+                                Button { text: qsTr("New scan"); enabled: !backend.busy; onClicked: { win.goTo(0); win.resetScan() } }
+                                Item { Layout.fillWidth: true }
+                                Button {
+                                    text: qsTr("Print")
+                                    enabled: confirmation.rendered.fits
+                                    onClicked: confirmation.printLabel()
+                                }
+                            }
+                        }
+                    }
+                    Panel {
+                        Layout.preferredWidth: 300
+                        Layout.fillHeight: true
+                        ColumnLayout {
+                            anchors.fill: parent
+                            anchors.margins: 20
+                            Label { text: qsTr("Print preview"); font.pixelSize: 20; font.bold: true }
+                            Caption {
+                                text: confirmation.label.width ? qsTr("%1 × %2 mm").arg(confirmation.label.width).arg(confirmation.label.height) : ""
+                            }
+                            LabelPreview { Layout.fillWidth: true; Layout.fillHeight: true; rendered: confirmation.rendered }
+                            Caption {
+                                Layout.fillWidth: true
+                                text: qsTr("Text exceeds the label. Shorten it or adjust the template.")
+                                visible: !confirmation.rendered.fits
+                                color: theme.colors.red || theme.foreground
+                            }
+                        }
+                    }
+                }
+            }
+
+            Item {
+                Panel {
+                    anchors.fill: parent
+                    ColumnLayout {
+                        anchors.fill: parent
+                        anchors.margins: 20
+                        RowLayout {
+                            Layout.fillWidth: true
+                            Label { text: qsTr("Templates"); font.pixelSize: 22; font.bold: true }
+                            Item { Layout.fillWidth: true }
+                            Button { objectName: "newTemplate"; text: qsTr("New template"); enabled: !!win.libraryId; onClicked: editor.edit(backend.newTemplate()) }
+                        }
+                        Caption {
+                            visible: win.templates.length === 0
+                            Layout.fillWidth: true
+                            text: win.libraryId ? qsTr("Create a template for this library.") : qsTr("Add a library before creating templates.")
+                        }
+                        ListView {
+                            Layout.fillWidth: true
+                            Layout.fillHeight: true
+                            clip: true
+                            model: win.templates
+                            delegate: RowLayout {
+                                id: templateRow
+                                required property var modelData
+                                width: ListView.view.width - 12
+                                ColumnLayout {
+                                    Layout.fillWidth: true
+                                    Label { text: templateRow.modelData.name; font.bold: true }
+                                    Caption {
+                                        Layout.fillWidth: true
+                                        text: templateRow.modelData.matchCode ? qsTr("%1 matches %2").arg(win.fieldName(templateRow.modelData.matchCode)).arg(templateRow.modelData.matchValue)
+                                                                               : qsTr("Available for all items")
+                                    }
+                                }
+                                Button { text: qsTr("Edit"); onClicked: editor.edit(templateRow.modelData) }
+                                Button { text: qsTr("Clone…"); onClicked: { cloneDialog.label = templateRow.modelData; cloneDialog.open() } }
+                                Button { text: qsTr("Delete…"); onClicked: { deleteDialog.label = templateRow.modelData; deleteDialog.open() } }
+                            }
+                            ScrollBar.vertical: ScrollBar {}
+                        }
+                    }
+                }
+            }
+
+            Item {
+                Panel {
+                    anchors.fill: parent
+                    ColumnLayout {
+                        anchors.fill: parent
+                        anchors.margins: 20
+                        RowLayout {
+                            Layout.fillWidth: true
+                            Label { text: qsTr("Libraries"); font.pixelSize: 22; font.bold: true }
+                            Item { Layout.fillWidth: true }
+                            Button { text: qsTr("Add library"); onClicked: libraryEditor.edit({}) }
+                        }
+                        Caption { Layout.fillWidth: true; text: qsTr("Each library has its own SIP connection and templates. SIP passwords are kept for this session.") }
+                        ListView {
+                            Layout.fillWidth: true
+                            Layout.fillHeight: true
+                            clip: true
+                            model: backend.libraries
+                            delegate: RowLayout {
+                                id: libraryRow
+                                required property var modelData
+                                width: ListView.view.width - 12
+                                ColumnLayout {
+                                    Layout.fillWidth: true
+                                    Label { text: libraryRow.modelData.name; font.bold: true }
+                                    Caption { text: libraryRow.modelData.institution || "" }
+                                }
+                                Button {
+                                    text: qsTr("Edit connection")
+                                    enabled: !backend.busy
+                                    onClicked: libraryEditor.edit(libraryRow.modelData)
+                                }
+                            }
+                            ScrollBar.vertical: ScrollBar {}
+                        }
+                    }
+                }
+            }
+        }
+        Caption { Layout.fillWidth: true; text: backend.status; visible: text.length > 0 }
+    }
+
+    function fieldName(code) {
+        switch (code) {
+        case "AB": return qsTr("Barcode (AB)")
+        case "AJ": return qsTr("Title (AJ)")
+        case "AQ": return qsTr("Permanent location (AQ)")
+        case "AP": return qsTr("Current location (AP)")
+        case "BG": return qsTr("Owner (BG)")
+        case "CR": return qsTr("Collection (CR)")
+        case "CK": return qsTr("Media type (CK)")
+        case "CS": return qsTr("Call number (CS)")
+        default: return code
+        }
+    }
+
+    EditorDialog {
+        id: libraryEditor
+        title: profile.id ? qsTr("Edit library") : qsTr("Add library")
+        width: 530
+        property var profile: ({})
+        function edit(entry) {
+            profile = entry
+            libraryName.text = entry.name || ""
+            host.text = entry.host || ""
+            port.text = String(entry.port || 6001)
+            institution.text = entry.institution || ""
+            username.text = entry.username || ""
+            password.clear()
+            tls.checked = entry.tls || false
+            checksum.checked = entry.checksum || false
+            open()
+            libraryName.forceActiveFocus()
+        }
+        function save() {
+            if (backend.saveLibrary({id: profile.id || "", name: libraryName.text.trim(), host: host.text.trim(),
+                    port: Number(port.text), institution: institution.text.trim(), username: username.text,
+                    password: password.text, tls: tls.checked, checksum: checksum.checked})) {
+                if (!win.libraryId)
+                    win.selectLibrary(backend.libraries[0].id)
+                password.clear()
+                close()
+            }
+        }
+        contentItem: ColumnLayout {
+            GridLayout {
+                columns: 2
+                Layout.fillWidth: true
+                columnSpacing: 14
+                Label { text: qsTr("Library name") }
+                TextField { id: libraryName; Layout.fillWidth: true; Accessible.name: qsTr("Library name") }
+                Label { text: qsTr("SIP server address") }
+                TextField { id: host; Layout.fillWidth: true; Accessible.name: qsTr("SIP server address") }
+                Label { text: qsTr("Port") }
+                TextField { id: port; Layout.fillWidth: true; Accessible.name: qsTr("Port"); validator: IntValidator { bottom: 1; top: 65535 } }
+                Label { text: qsTr("SIP institution code") }
+                TextField { id: institution; Layout.fillWidth: true; Accessible.name: qsTr("SIP institution code") }
+                Label { text: qsTr("SIP username") }
+                TextField { id: username; Layout.fillWidth: true; Accessible.name: qsTr("SIP username") }
+                Label { text: qsTr("SIP password") }
+                TextField { id: password; Layout.fillWidth: true; echoMode: TextInput.Password; Accessible.name: qsTr("SIP password") }
+            }
+            CheckBox { id: tls; text: qsTr("Use TLS") }
+            CheckBox { id: checksum; text: qsTr("Use SIP checksums") }
+            Caption { Layout.fillWidth: true; text: qsTr("Use TLS when the SIP endpoint supports it. A blank password keeps the current session password.") }
+            Caption { Layout.fillWidth: true; text: backend.status }
+            RowLayout {
+                Layout.alignment: Qt.AlignRight
+                Button { text: qsTr("Cancel"); onClicked: { password.clear(); libraryEditor.close() } }
+                Button { text: qsTr("Save library"); onClicked: libraryEditor.save() }
+            }
+        }
+    }
+
+    EditorDialog {
+        id: editor
+        objectName: "templateEditor"
+        width: Math.min(win.width - 36, 1010)
+        height: win.height - 42
+        title: draftId ? qsTr("Edit template") : qsTr("New template")
+        property string draftId: ""
+        property var sampleLines: []
+        readonly property var sampleRecord: Object.keys(backend.item).length ? backend.item
+            : ({CS: "027.4794 ORL 2018", AJ: "The Library Book", AB: "100012345", AQ: "MAIN", AP: "MAIN",
+                BG: "MAIN", CR: "NONFICTION", CK: "001", ZL: "STACKS"})
+        readonly property var labelDraft: ({
+            id: draftId, name: templateName.text.trim(), width: Number(labelWidth.text), height: Number(labelHeight.text),
+            centered: centered.checked, matchCode: matchCode.text.trim().toUpperCase(), matchValue: matchValue.text.trim(),
+            lines: sampleLines
+        })
+        readonly property var rendered: backend.preview(labelDraft, backend.resolve(labelDraft, sampleRecord))
+        readonly property var choices: ["", "CS", "AB", "AJ", "AQ", "AP", "BG", "CR", "CK"]
+        function edit(label) {
+            draftId = label.id
+            templateName.text = label.name
+            labelWidth.text = String(label.width)
+            labelHeight.text = String(label.height)
+            centered.checked = label.centered
+            matchCode.text = label.matchCode
+            matchValue.text = label.matchValue
+            builderRows.clear()
+            for (const line of label.lines)
+                builderRows.append(line)
+            refresh()
+            open()
+            templateName.forceActiveFocus()
+        }
+        function refresh() {
+            const collected = []
+            for (let i = 0; i < builderRows.count; ++i) {
+                const line = builderRows.get(i)
+                collected.push({code: line.code, value: line.value, points: line.points, font: line.font,
+                                bold: line.bold, split: line.split})
+            }
+            sampleLines = collected
+        }
+        function update(index, key, value) {
+            if (index < builderRows.count && builderRows.get(index)[key] !== value) {
+                builderRows.setProperty(index, key, value)
+                refresh()
+            }
+        }
+        function addLine() {
+            builderRows.append({code: "", value: "", font: backend.newTemplate().lines[0].font, points: 10, bold: false, split: false})
+            refresh()
+            fields.positionViewAtEnd()
+        }
+        ListModel { id: builderRows }
+        contentItem: ColumnLayout {
+            spacing: 10
+            RowLayout {
+                Layout.fillWidth: true
+                Label { text: qsTr("Template name") }
+                TextField { id: templateName; objectName: "templateName"; Layout.fillWidth: true; Accessible.name: qsTr("Template name") }
+                Label { text: qsTr("Width (mm)") }
+                TextField { id: labelWidth; Layout.preferredWidth: 64; Accessible.name: qsTr("Width (mm)"); inputMethodHints: Qt.ImhFormattedNumbersOnly }
+                Label { text: qsTr("Height (mm)") }
+                TextField { id: labelHeight; Layout.preferredWidth: 64; Accessible.name: qsTr("Height (mm)"); inputMethodHints: Qt.ImhFormattedNumbersOnly }
+                CheckBox { id: centered; text: qsTr("Center text") }
+            }
+            RowLayout {
+                Layout.fillWidth: true
+                Label { text: qsTr("Match only when SIP field") }
+                TextField { id: matchCode; Layout.preferredWidth: 84; maximumLength: 2; placeholderText: "AQ"; Accessible.name: qsTr("Match SIP field") }
+                Label { text: qsTr("equals") }
+                TextField { id: matchValue; Layout.preferredWidth: 145; placeholderText: "MAIN"; Accessible.name: qsTr("Match value") }
+                Caption { Layout.fillWidth: true; text: qsTr("Leave both blank to offer this template for every item in the selected library.") }
+            }
+            RowLayout {
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+                spacing: 14
+                Panel {
+                    Layout.fillWidth: true
+                    Layout.fillHeight: true
+                    ColumnLayout {
+                        anchors.fill: parent
+                        anchors.margins: 12
+                        RowLayout {
+                            Label { text: qsTr("Label lines"); font.bold: true; font.pixelSize: 18 }
+                            Item { Layout.fillWidth: true }
+                            Button { objectName: "addLine"; text: qsTr("Add line"); onClicked: editor.addLine() }
+                        }
+                        ListView {
+                            id: fields
+                            Layout.fillWidth: true
+                            Layout.fillHeight: true
+                            model: builderRows
+                            spacing: 9
+                            clip: true
+                            ScrollBar.vertical: ScrollBar {}
+                            delegate: Panel {
+                                id: builderLine
+                                required property int index
+                                required property string code
+                                required property string value
+                                required property string font
+                                required property real points
+                                required property bool bold
+                                required property bool split
+                                width: ListView.view.width - 12
+                                height: lineContents.implicitHeight + 16
+                                ColumnLayout {
+                                    id: lineContents
+                                    anchors.fill: parent
+                                    anchors.margins: 8
+                                    spacing: 2
+                                    RowLayout {
+                                        ComboBox {
+                                            Layout.preferredWidth: 192
+                                            model: editor.choices.map(code => code ? win.fieldName(code) : qsTr("Fixed text")).concat([qsTr("Custom SIP field")])
+                                            currentIndex: editor.choices.includes(builderLine.code) ? editor.choices.indexOf(builderLine.code) : editor.choices.length
+                                            onActivated: editor.update(builderLine.index, "code", currentIndex === editor.choices.length ? "ZZ" : editor.choices[currentIndex])
+                                        }
+                                        TextField {
+                                            Layout.fillWidth: true
+                                            visible: !editor.choices.includes(builderLine.code)
+                                            text: builderLine.code
+                                            maximumLength: 2
+                                            Accessible.name: qsTr("Custom SIP field")
+                                            onTextEdited: if (text.trim().length === 2) editor.update(builderLine.index, "code", text.toUpperCase())
+                                        }
+                                        TextField {
+                                            Layout.fillWidth: true
+                                            visible: !builderLine.code
+                                            objectName: visible ? "fixedText" : ""
+                                            text: builderLine.value
+                                            placeholderText: qsTr("Text to print")
+                                            onTextEdited: editor.update(builderLine.index, "value", text)
+                                        }
+                                        CheckBox {
+                                            visible: !!builderLine.code
+                                            text: qsTr("Split words")
+                                            checked: builderLine.split
+                                            onToggled: editor.update(builderLine.index, "split", checked)
+                                        }
+                                        Item { Layout.fillWidth: true; visible: !!builderLine.code && editor.choices.includes(builderLine.code) }
+                                    }
+                                    RowLayout {
+                                        ComboBox {
+                                            Layout.fillWidth: true
+                                            model: backend.fonts
+                                            currentIndex: backend.fonts.indexOf(builderLine.font)
+                                            displayText: builderLine.font
+                                            Accessible.name: qsTr("Font")
+                                            onActivated: editor.update(builderLine.index, "font", currentText)
+                                        }
+                                        Label { text: qsTr("pt") }
+                                        SpinBox {
+                                            from: 4
+                                            to: 96
+                                            editable: true
+                                            value: builderLine.points
+                                            Accessible.name: qsTr("Font size in points")
+                                            onValueModified: editor.update(builderLine.index, "points", value)
+                                        }
+                                        CheckBox {
+                                            text: qsTr("Bold")
+                                            checked: builderLine.bold
+                                            onToggled: editor.update(builderLine.index, "bold", checked)
+                                        }
+                                    }
+                                    RowLayout {
+                                        Button {
+                                            text: qsTr("Move up")
+                                            enabled: builderLine.index > 0
+                                            onClicked: { builderRows.move(builderLine.index, builderLine.index - 1, 1); editor.refresh() }
+                                        }
+                                        Button {
+                                            text: qsTr("Move down")
+                                            enabled: builderLine.index + 1 < builderRows.count
+                                            onClicked: { builderRows.move(builderLine.index, builderLine.index + 1, 1); editor.refresh() }
+                                        }
+                                        Item { Layout.fillWidth: true }
+                                        Button {
+                                            text: qsTr("Remove")
+                                            onClicked: { builderRows.remove(builderLine.index); editor.refresh() }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                Panel {
+                    Layout.preferredWidth: 230
+                    Layout.fillHeight: true
+                    ColumnLayout {
+                        anchors.fill: parent
+                        anchors.margins: 12
+                        Label { text: qsTr("Label preview"); font.bold: true }
+                        Caption { Layout.fillWidth: true; text: Object.keys(backend.item).length ? qsTr("Scanned item") : qsTr("Sample item") }
+                        LabelPreview { Layout.fillWidth: true; Layout.fillHeight: true; rendered: editor.rendered }
+                        Caption { Layout.fillWidth: true; visible: !editor.rendered.fits; text: qsTr("Check that the text fits and the dimensions are valid.") }
+                    }
+                }
+            }
+            RowLayout {
+                Caption { Layout.fillWidth: true; text: backend.status }
+                Button { text: qsTr("Cancel"); onClicked: editor.close() }
+                Button { objectName: "saveTemplate"; text: qsTr("Save template"); onClicked: if (backend.saveTemplate(win.libraryId, editor.labelDraft)) editor.close() }
+            }
+        }
+    }
+
+    Dialog {
+        id: cloneDialog
+        width: 360
+        property var label: ({})
+        title: qsTr("Clone %1").arg(label.name || "")
+        anchors.centerIn: Overlay.overlay
+        modal: true
+        background: Panel {}
+        standardButtons: Dialog.Cancel
+        contentItem: ColumnLayout {
+            Label { text: qsTr("Destination library") }
+            ComboBox { id: destination; Layout.preferredWidth: 285; model: backend.libraries; textRole: "name"; valueRole: "id" }
+            Caption { Layout.fillWidth: true; text: backend.status }
+            Button {
+                text: qsTr("Clone template")
+                Layout.alignment: Qt.AlignRight
+                enabled: destination.currentIndex >= 0
+                onClicked: if (backend.cloneTemplate(destination.currentValue, cloneDialog.label)) cloneDialog.close()
+            }
+        }
+    }
+
+    Dialog {
+        id: deleteDialog
+        width: 420
+        property var label: ({})
+        title: qsTr("Delete %1?").arg(label.name || "")
+        anchors.centerIn: Overlay.overlay
+        modal: true
+        background: Panel {}
+        standardButtons: Dialog.Yes | Dialog.Cancel
+        onAccepted: backend.removeTemplate(win.libraryId, label.id)
+    }
+
+    Dialog {
+        id: quitDialog
+        width: 430
+        title: qsTr("Quit and discard the open edits?")
+        anchors.centerIn: Overlay.overlay
+        modal: true
+        background: Panel {}
+        standardButtons: Dialog.Yes | Dialog.Cancel
+        onAccepted: Qt.quit()
+    }
+
+    Dialog {
+        id: shortcuts
+        width: 375
+        objectName: "help"
+        title: qsTr("Keyboard shortcuts")
+        anchors.centerIn: Overlay.overlay
+        modal: true
+        background: Panel {}
+        standardButtons: Dialog.Close
+        contentItem: Label {
+            text: qsTr("Enter   Look up the barcode\nCtrl+L   Focus the barcode\nCtrl+P   Print the reviewed label\nCtrl+Q   Quit\nF1   Show shortcuts")
+        }
+    }
+}
