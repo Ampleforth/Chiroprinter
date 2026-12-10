@@ -21,6 +21,8 @@ Choose **Try a sample** to try the review workflow without a Koha connection. Us
 4. In **Templates**, create a label and set its physical size in millimeters. Each line can use fixed text, a common SIP field, or a custom code. Set the font family, size, and weight independently. **Split words** places each whitespace-separated part on its own line. Add and reorder lines as needed.
 5. Optionally set a filter by entering a SIP field and an exact value. The comparison ignores case. Blank filters make a template available for any item scanned under the selected branch. Use **Clone** to make an independent copy in another branch and adjust its filter or formatting there.
 
+To remove a branch, open **Branches**, select **Delete…** next to it, and confirm. Deleting a branch also deletes its templates. Copies in other branches are retained.
+
 Upgrading from an earlier build keeps existing templates with their branches. If multiple SIP connections were configured, the first profile with a server address supplies the shared settings. Review those settings before scanning.
 
 See the [Koha SIP2 manual](https://koha-community.org/manual/latest/en/html/apis_protocols.html#sip2) for server and account setup.

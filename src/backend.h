@@ -26,6 +26,7 @@ public:
 
     Q_INVOKABLE bool saveSipSettings(const QVariantMap &settings);
     Q_INVOKABLE bool saveBranch(const QVariantMap &branch);
+    Q_INVOKABLE bool removeBranch(const QString &branchId);
     Q_INVOKABLE bool saveTemplate(const QString &branchId, const QVariantMap &label);
     Q_INVOKABLE bool cloneTemplate(const QString &branchId, const QVariantMap &label);
     Q_INVOKABLE bool removeTemplate(const QString &branchId, const QString &id);

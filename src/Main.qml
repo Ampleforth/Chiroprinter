@@ -613,6 +613,16 @@ ApplicationWindow {
                                     enabled: !backend.busy
                                     onClicked: branchEditor.edit(branchRow.modelData)
                                 }
+                                Button {
+                                    objectName: "removeBranch"
+                                    text: qsTr("Delete…")
+                                    Accessible.name: qsTr("Delete branch %1").arg(branchRow.modelData.name)
+                                    enabled: !win.batchBusy
+                                    onClicked: {
+                                        deleteBranchDialog.branch = branchRow.modelData
+                                        deleteBranchDialog.open()
+                                    }
+                                }
                             }
                             ScrollBar.vertical: ScrollBar {}
                         }
@@ -971,6 +981,32 @@ ApplicationWindow {
         background: Panel {}
         standardButtons: Dialog.Yes | Dialog.Cancel
         onAccepted: backend.removeTemplate(win.branchId, label.id)
+    }
+
+    Dialog {
+        id: deleteBranchDialog
+        objectName: "deleteBranchDialog"
+        focus: true
+        width: 430
+        property var branch: ({})
+        title: qsTr("Delete branch %1?").arg(branch.name || "")
+        anchors.centerIn: Overlay.overlay
+        modal: true
+        background: Panel {}
+        standardButtons: Dialog.Yes | Dialog.Cancel
+        contentItem: ColumnLayout {
+            Caption { Layout.fillWidth: true; text: qsTr("This will permanently delete the branch and all of its templates.") }
+            Caption {
+                Layout.fillWidth: true
+                visible: deleteBranchDialog.branch.id === win.branchId && win.results.length > 0
+                text: qsTr("The current batch’s template choices and label edits will also be cleared.")
+            }
+        }
+        onAccepted: {
+            const removedId = branch.id
+            if (backend.removeBranch(removedId) && removedId === win.branchId)
+                win.selectBranch(backend.branches.length ? backend.branches[0].id : "")
+        }
     }
 
     Dialog {

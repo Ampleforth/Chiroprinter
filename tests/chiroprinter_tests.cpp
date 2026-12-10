@@ -243,6 +243,14 @@ private slots:
         copy.insert("name", "East fiction");
         QVERIFY(restored.saveTemplate(second, copy));
         QCOMPARE(restored.branches()[0].toMap().value("templates").toList(), originals);
+        QVERIFY(restored.removeBranch(first));
+        Backend afterDeletion(path);
+        QCOMPARE(afterDeletion.branches().size(), 1);
+        const auto survivingBranch = afterDeletion.branches().first().toMap();
+        QCOMPARE(survivingBranch.value("id").toString(), second);
+        QCOMPARE(survivingBranch.value("templates").toList().first().toMap().value("name").toString(),
+                 QString("East fiction"));
+        QCOMPARE(afterDeletion.sipSettings(), restored.sipSettings());
     }
 
     void migratesPerLibrarySettings() {
@@ -570,8 +578,8 @@ private slots:
         QVERIFY(window->setProperty("branchId", backend.branches().first().toMap().value("id")));
         QVERIFY(window->setProperty("mode", 2));
         auto press = [&](const QString &name) {
-            auto *button = item(window->contentItem(), name);
-            QTRY_VERIFY(button && button->isVisible());
+            QQuickItem *button = nullptr;
+            QTRY_VERIFY((button = item(window->contentItem(), name)) && button->isVisible());
             QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier,
                               button->mapToScene(button->boundingRect().center()).toPoint());
         };
@@ -637,6 +645,22 @@ private slots:
         const auto results = window->property("results").value<QJSValue>().toVariant().toList();
         QCOMPARE(results.size(), 10);
         QCOMPARE(results.last().toMap().value("record").toMap().value("AJ").toString(), QString("Book 1009"));
+
+        QVERIFY(window->setProperty("mode", 3));
+        press("removeBranch");
+        auto *deleteDialog = window->findChild<QObject *>("deleteBranchDialog");
+        QVERIFY(deleteDialog);
+        QTRY_VERIFY(deleteDialog->property("opened").toBool());
+        QTest::keyClick(window, Qt::Key_Escape);
+        QTRY_VERIFY(!deleteDialog->property("visible").toBool());
+        QCOMPARE(backend.branches().size(), 1);
+        press("removeBranch");
+        QTRY_VERIFY(deleteDialog->property("opened").toBool());
+        QVERIFY(QMetaObject::invokeMethod(deleteDialog, "accept"));
+        QVERIFY(backend.branches().isEmpty());
+        QVERIFY(window->property("branchId").toString().isEmpty());
+        QCOMPARE(window->property("queued").value<QJSValue>().toVariant().toList().size(), 10);
+        QVERIFY(window->property("results").value<QJSValue>().toVariant().toList().isEmpty());
 
         QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join('\n')));
         QCoreApplication::removeTranslator(&translator);

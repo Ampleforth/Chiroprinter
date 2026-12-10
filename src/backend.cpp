@@ -196,6 +196,18 @@ bool Backend::saveBranch(const QVariantMap &branch) {
     return true;
 }
 
+bool Backend::removeBranch(const QString &branchId) {
+    auto branches = m_branches;
+    const auto index = findId(branches, branchId);
+    if (index < 0 || busy())
+        return false;
+    branches.removeAt(index);
+    if (!commit(branches, m_sipSettings))
+        return false;
+    report(tr("Branch deleted."));
+    return true;
+}
+
 QVariantMap Backend::newTemplate() const {
     return {{"id", ""}, {"name", ""}, {"width", 25.4}, {"height", 38.1}, {"centered", false},
             {"matchCode", ""}, {"matchValue", ""},
