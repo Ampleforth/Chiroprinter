@@ -246,21 +246,25 @@ void Backend::lookup(const QString &libraryId, const QString &input) {
     const auto index = findId(m_libraries, libraryId);
     if (index < 0) {
         report(tr("Choose a library before scanning."));
+        emit lookupFinished({}, m_status);
         return;
     }
     const auto barcode = input.trimmed();
     if (barcode.isEmpty() || !safeValue(barcode)) {
         report(tr("Enter a valid item barcode."));
+        emit lookupFinished({}, m_status);
         return;
     }
     auto library = m_libraries[index].toMap();
     if (library.value("host").toString().isEmpty() || library.value("username").toString().isEmpty()
         || library.value("institution").toString().isEmpty()) {
         report(tr("Set the SIP server, institution and username in Libraries."));
+        emit lookupFinished({}, m_status);
         return;
     }
     if (!m_passwords.contains(libraryId)) {
         report(tr("Open Libraries and save the SIP password for this session."));
+        emit lookupFinished({}, m_status);
         return;
     }
     library.insert("password", m_passwords.value(libraryId));
@@ -271,6 +275,7 @@ void Backend::lookup(const QString &libraryId, const QString &input) {
         m_item = item;
         report(error);
         emit lookupChanged();
+        emit lookupFinished(item, error);
     });
     emit lookupChanged();
     m_lookup->start();
@@ -324,34 +329,52 @@ QVariantMap Backend::preview(const QVariantMap &label, const QVariantList &lines
     return {{"fits", drawn.fits}, {"image", png.isEmpty() ? QString() : "data:image/png;base64," + QString::fromLatin1(png.toBase64())}};
 }
 
-bool Backend::print(const QVariantMap &label, const QVariantList &lines) {
-    const auto drawn = render(label, lines);
-    if (!drawn.fits) {
-        report(tr("The text exceeds the label or its dimensions are invalid."));
+bool Backend::printBatch(const QVariantList &jobs) {
+    if (jobs.isEmpty())
         return false;
-    }
-    bool containsText = false;
-    for (const auto &line : lines)
-        containsText = containsText || !line.toMap().value("text").toString().trimmed().isEmpty();
-    if (!containsText) {
-        report(tr("Enter some label text before printing."));
-        return false;
+    struct Page {
+        QSizeF size;
+        QImage image;
+    };
+    QList<Page> pages;
+    QSizeF stock(0, 0);
+    for (qsizetype i = 0; i < jobs.size(); ++i) {
+        const auto job = jobs.at(i).toMap();
+        const auto label = job.value("label").toMap();
+        const auto lines = job.value("lines").toList();
+        auto drawn = render(label, lines);
+        if (!drawn.fits) {
+            report(tr("Label %1 does not fit. Check its text and dimensions.").arg(i + 1));
+            return false;
+        }
+        bool containsText = false;
+        for (const auto &line : lines)
+            containsText = containsText || !line.toMap().value("text").toString().trimmed().isEmpty();
+        if (!containsText) {
+            report(tr("Enter text for label %1 before printing.").arg(i + 1));
+            return false;
+        }
+        const auto size = dimensions(label);
+        stock = stock.expandedTo(size);
+        pages.append({size, std::move(drawn.image)});
     }
     QPrinter printer(QPrinter::HighResolution);
-    const auto size = dimensions(label);
-    printer.setDocName(tr("Spine label"));
-    printer.setPageSize(QPageSize(size, QPageSize::Millimeter, tr("Spine label"), QPageSize::ExactMatch));
+    printer.setDocName(tr("Spine labels"));
+    printer.setPageSize(QPageSize(stock, QPageSize::Millimeter, tr("Spine labels"), QPageSize::ExactMatch));
     auto layout = printer.pageLayout();
     layout.setMargins(layout.minimumMargins());
     printer.setPageLayout(layout);
     QPrintDialog dialog(&printer);
+    dialog.setOption(QAbstractPrintDialog::PrintPageRange, false);
+    dialog.setOption(QAbstractPrintDialog::PrintCurrentPage, false);
+    dialog.setOption(QAbstractPrintDialog::PrintSelection, false);
     if (dialog.exec() != QDialog::Accepted)
         return false;
     const auto printable = printer.pageLayout().paintRect(QPageLayout::Millimeter);
     const double left = qMax(0., printable.left() - 2);
     const double top = qMax(0., printable.top() - 2);
-    if (printable.right() + 0.15 < left + size.width() - 2
-        || printable.bottom() + 0.15 < top + size.height() - 2) {
+    if (printable.right() + 0.15 < left + stock.width() - 2
+        || printable.bottom() + 0.15 < top + stock.height() - 2) {
         report(tr("The selected printer's printable area is too small. Check the paper size and margins."));
         return false;
     }
@@ -363,12 +386,19 @@ bool Backend::print(const QVariantMap &label, const QVariantList &lines) {
     }
     const double x = printer.logicalDpiX() / 25.4;
     const double y = printer.logicalDpiY() / 25.4;
-    // Keep the label's 2 mm inset when the driver reports smaller margins.
-    painter.drawImage(QRectF(left * x, top * y, size.width() * x, size.height() * y), drawn.image);
+    for (qsizetype i = 0; i < pages.size(); ++i) {
+        if (i > 0 && !printer.newPage()) {
+            painter.end();
+            report(tr("The print job stopped while preparing label %1. Check the printer queue before retrying.").arg(i + 1));
+            return false;
+        }
+        const auto &page = pages.at(i);
+        painter.drawImage(QRectF(left * x, top * y, page.size.width() * x, page.size.height() * y), page.image);
+    }
     if (!painter.end() || printer.printerState() == QPrinter::Error) {
-        report(tr("The print job failed."));
+        report(tr("The print job failed. Check the printer queue before retrying."));
         return false;
     }
-    report(tr("Label sent to printer."));
+    report(tr("Sent %1 label(s) to the printer.").arg(pages.size()));
     return true;
 }

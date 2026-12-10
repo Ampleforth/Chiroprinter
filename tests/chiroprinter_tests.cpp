@@ -1,5 +1,6 @@
 #include <QDir>
 #include <QApplication>
+#include <QJSValue>
 #include <QPrintDialog>
 #include <QPrinter>
 #include <QTcpServer>
@@ -265,10 +266,13 @@ private slots:
             }
         });
         finishDialog.start(25);
-        QVERIFY2(backend.print(label, lines), qPrintable(backend.status()));
+        const QVariantMap job = {{"label", label}, {"lines", lines}};
+        QVERIFY2(backend.printBatch({job, job}), qPrintable(backend.status()));
         QFile pdf(pdfPath);
         QVERIFY(pdf.open(QIODevice::ReadOnly));
-        QVERIFY(pdf.read(5) == "%PDF-");
+        const auto data = pdf.readAll();
+        QVERIFY(data.startsWith("%PDF-"));
+        QVERIFY(data.contains("/Count 2"));
 #endif
     }
 
@@ -497,14 +501,27 @@ private slots:
             QTest::keyClick(window, key);
         QCOMPARE(barcode->property("text").toString(), QString("000123"));
         QTest::keyClick(window, Qt::Key_Return);
-        QCOMPARE(backend.status(), QString("Choose a library before scanning."));
-        backend.demo();
-        window->setProperty("sample", true);
-        auto *reviewButton = item(window->contentItem(), "matchingTemplate");
-        QTRY_VERIFY((reviewButton = item(window->contentItem(), "matchingTemplate")));
-        const auto center = reviewButton->mapToScene(reviewButton->boundingRect().center()).toPoint();
-        QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, center);
+        QCOMPARE(window->property("queued").value<QJSValue>().toVariant().toList().size(), 1);
+        QCOMPARE(barcode->property("text").toString(), QString());
+        QVERIFY(QMetaObject::invokeMethod(window, "loadSample"));
+        auto *selector = item(window->contentItem(), "matchingTemplate");
+        QTRY_VERIFY((selector = item(window->contentItem(), "matchingTemplate")));
+        QCOMPARE(selector->property("count").toInt(), 1);
+        QVERIFY(!window->property("canReview").toBool());
+        const auto choose = [&](const QString &value) {
+            return QMetaObject::invokeMethod(window, "selectTemplate", Q_ARG(QVariant, QVariant(value)),
+                                             Q_ARG(QVariant, QVariant(QString("sample"))));
+        };
+        QVERIFY(choose("100012345"));
+        QVERIFY(!window->property("canReview").toBool());
+        QVERIFY(choose("100012346"));
+        QTRY_VERIFY(window->property("canReview").toBool());
+        auto *reviewButton = item(window->contentItem(), "reviewBatch");
+        QVERIFY(reviewButton);
+        QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier,
+                          reviewButton->mapToScene(reviewButton->boundingRect().center()).toPoint());
         QTRY_COMPARE(window->property("mode").toInt(), 1);
+        QCOMPARE(window->property("reviewJobs").value<QJSValue>().toVariant().toList().size(), 2);
         auto *reviewText = item(window->contentItem(), "reviewText");
         QTRY_VERIFY((reviewText = item(window->contentItem(), "reviewText")));
         QCOMPARE(reviewText->property("text").toString(), QString("027.4794\nORL\n2018"));
@@ -512,6 +529,10 @@ private slots:
         QTest::keyClick(window, Qt::Key_A, Qt::ControlModifier);
         QTest::keyClick(window, Qt::Key_X);
         QCOMPARE(reviewText->property("text").toString(), QString("x"));
+        const auto jobs = window->property("reviewJobs").value<QJSValue>().toVariant().toList();
+        QCOMPARE(jobs.first().toMap().value("lines").toList().first().toMap().value("text").toString(), QString("x"));
+        QCOMPARE(jobs.last().toMap().value("lines").toList().first().toMap().value("text").toString(),
+                 QString("028\nMAN\n1996"));
 
         auto *help = window->findChild<QObject *>("help");
         QTest::keyClick(window, Qt::Key_F1);
@@ -549,6 +570,40 @@ private slots:
         const auto lines = saved.first().toMap().value("lines").toList();
         QCOMPARE(lines.size(), 2);
         QCOMPARE(lines.at(1).toMap().value("value").toString(), QString("fic"));
+
+        QTRY_VERIFY(!editor->property("visible").toBool());
+        QTcpServer koha;
+        QVERIFY(koha.listen(QHostAddress::LocalHost));
+        auto profile = backend.libraries().first().toMap();
+        profile.insert("host", "127.0.0.1");
+        profile.insert("port", koha.serverPort());
+        profile.insert("institution", "MAIN");
+        profile.insert("username", "test-user");
+        profile.insert("password", "test-password");
+        QVERIFY(backend.saveLibrary(profile));
+        QVERIFY(QMetaObject::invokeMethod(window, "resetBatch"));
+        for (int i = 0; i < 10; ++i) {
+            QVERIFY(barcode->setProperty("text", QString::number(1000 + i)));
+            QTest::keyClick(window, Qt::Key_Return);
+        }
+        QCOMPARE(window->property("queued").value<QJSValue>().toVariant().toList().size(), 10);
+        press("submitBatch");
+        QTRY_VERIFY(window->property("batchBusy").toBool());
+        for (int i = 0; i < 10; ++i) {
+            QTRY_VERIFY_WITH_TIMEOUT(koha.hasPendingConnections(), 3000);
+            auto *socket = koha.nextPendingConnection();
+            QTRY_VERIFY(socket->bytesAvailable() >= 33);
+            socket->readAll();
+            socket->write("941\r");
+            QTRY_VERIFY(socket->bytesAvailable() >= 32);
+            const auto id = QByteArray::number(1000 + i);
+            QVERIFY(socket->readAll().contains("|AB" + id + "|"));
+            socket->write("1803010120261210    120000AB" + id + "|AJBook " + id + "|AQMAIN|CS641.5 ADA|\r");
+        }
+        QTRY_VERIFY(!window->property("batchBusy").toBool());
+        const auto results = window->property("results").value<QJSValue>().toVariant().toList();
+        QCOMPARE(results.size(), 10);
+        QCOMPARE(results.last().toMap().value("record").toMap().value("AJ").toString(), QString("Book 1009"));
 
         QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join('\n')));
         QCoreApplication::removeTranslator(&translator);

@@ -33,7 +33,9 @@ enable_testing()
 add_executable(chiroprinter_tests tests/chiroprinter_tests.cpp src/resources.qrc)
 target_link_libraries(chiroprinter_tests PRIVATE chiroprinter_core Qt6::Test)
 add_test(NAME chiroprinter_tests COMMAND chiroprinter_tests)
-set_tests_properties(chiroprinter_tests PROPERTIES ENVIRONMENT QT_QPA_PLATFORM=offscreen)
+set_tests_properties(chiroprinter_tests PROPERTIES
+  TIMEOUT 90
+  ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_FORCE_STDERR_LOGGING=1;QT_QUICK_BACKEND=software")
 
 # `cmake --install build --prefix ~/.local` puts the app in the launcher
 # before it is packaged; a package installs the same files under /usr.

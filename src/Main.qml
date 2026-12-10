@@ -18,46 +18,150 @@ ApplicationWindow {
     Material.foreground: theme.foreground
 
     property int mode: 0
+    property int stage: 0
     property string libraryId: ""
-    property string chosenId: ""
+    property var queued: []
+    property var results: []
+    property var selected: Object.create(null)
+    property var reviewJobs: []
     property bool sample: false
+    property bool batchBusy: false
+    property int countFinished: 0
+    property string currentBarcode: ""
+    property string batchNote: ""
     readonly property var library: backend.libraries.find(entry => entry.id === libraryId) || ({})
     readonly property var templates: library.templates || []
-    readonly property var matches: Object.keys(backend.item).length === 0 ? []
-        : sample && templates.length === 0 ? [Object.assign(backend.newTemplate(), {id: "sample", name: qsTr("Sample spine label")})]
-        : backend.matchingTemplates(templates, backend.item)
-    readonly property var chosen: matches.find(entry => entry.id === chosenId) || null
+    readonly property bool canReview: !batchBusy && results.length > 0 && results.every(row =>
+        optionsFor(row.record).some(label => label.id === selected[row.barcode]))
 
     function selectLibrary(id) {
+        if (libraryId === id)
+            return
         libraryId = id
-        resetScan()
-    }
-
-    function resetScan() {
+        stage = 0
+        results = []
+        selected = Object.create(null)
+        reviewJobs = []
         sample = false
-        chosenId = ""
-        barcode.clear()
         backend.clearItem()
         if (mode === 0)
             barcode.forceActiveFocus()
     }
 
-    function scan() {
+    function resetBatch() {
+        queued = []
+        results = []
+        selected = Object.create(null)
+        reviewJobs = []
+        batchNote = ""
         sample = false
-        chosenId = ""
-        backend.lookup(libraryId, barcode.text)
+        stage = 0
+        barcode.clear()
+        backend.clearItem()
+        goTo(0)
     }
 
-    function review(label) {
-        chosenId = label.id
-        confirmation.reset(label, backend.resolve(label, backend.item))
-        mode = 1
+    function addBarcode() {
+        const value = barcode.text.trim()
+        if (!value)
+            return
+        if (queued.includes(value)) {
+            batchNote = qsTr("Barcode %1 is already in the queue.").arg(value)
+        } else {
+            queued = queued.concat([value])
+            batchNote = ""
+        }
+        barcode.clear()
+        barcode.forceActiveFocus()
+    }
+
+    function submit() {
+        if (!libraryId || batchBusy)
+            return
+        addBarcode()
+        if (!queued.length)
+            return
+        sample = false
+        selected = Object.create(null)
+        reviewJobs = []
+        batchNote = ""
+        results = queued.map(value => ({barcode: value, record: {}, error: "", done: false}))
+        countFinished = 0
+        stage = 1
+        batchBusy = true
+        fetchNext()
+    }
+
+    function fetchNext() {
+        if (countFinished >= results.length) {
+            batchBusy = false
+            return
+        }
+        currentBarcode = results[countFinished].barcode
+        backend.lookup(libraryId, currentBarcode)
+    }
+
+    function loadSample() {
+        sample = true
+        backend.demo()
+        const first = Object.assign({}, backend.item)
+        const second = Object.assign({}, first, {AB: "100012346", AJ: "A History of Reading", CS: "028 MAN 1996"})
+        results = [first, second].map(record => ({barcode: record.AB, record: record, error: "", done: true}))
+        selected = Object.create(null)
+        reviewJobs = []
+        batchNote = ""
+        stage = 1
+    }
+
+    function optionsFor(record) {
+        if (!record.AB)
+            return []
+        if (sample && templates.length === 0)
+            return [Object.assign(backend.newTemplate(), {id: "sample", name: qsTr("Sample spine label")})]
+        return backend.matchingTemplates(templates, record)
+    }
+
+    function selectTemplate(value, id) {
+        const choices = Object.assign(Object.create(null), selected)
+        choices[value] = id
+        selected = choices
+    }
+
+    function removeResult(value) {
+        results = results.filter(row => row.barcode !== value)
+        if (!sample)
+            queued = queued.filter(entry => entry !== value)
+    }
+
+    function prepareReview() {
+        if (!canReview)
+            return
+        reviewJobs = results.map(row => {
+            const label = optionsFor(row.record).find(entry => entry.id === selected[row.barcode])
+            const previous = reviewJobs.find(job => job.barcode === row.barcode && job.label.id === label.id)
+            return {barcode: row.barcode, title: row.record.AJ || row.barcode, label: label,
+                    lines: previous ? previous.lines : backend.resolve(label, row.record).map(line => Object.assign({}, line))}
+        })
+        goTo(1)
     }
 
     function goTo(page) {
         mode = page
-        if (page === 0)
+        if (page === 0 && stage === 0)
             barcode.forceActiveFocus()
+    }
+
+    Connections {
+        target: backend
+        function onLookupFinished(item, error) {
+            if (!win.batchBusy)
+                return
+            const updated = win.results.slice()
+            updated[win.countFinished] = {barcode: win.currentBarcode, record: item, error: error, done: true}
+            win.results = updated
+            win.countFinished++
+            Qt.callLater(win.fetchNext)
+        }
     }
 
     Component.onCompleted: {
@@ -67,14 +171,14 @@ ApplicationWindow {
     }
 
     onClosing: function(event) {
-        if (editor.opened || libraryEditor.opened || mode === 1) {
+        if (editor.opened || libraryEditor.opened || queued.length || reviewJobs.length) {
             event.accepted = false
             quitDialog.open()
         }
     }
 
-    Shortcut { sequence: "Ctrl+L"; enabled: !backend.busy && !editor.opened && !libraryEditor.opened; onActivated: { win.goTo(0); barcode.selectAll() } }
-    Shortcut { sequence: "Ctrl+P"; enabled: win.mode === 1 && confirmation.rendered.fits; onActivated: confirmation.printLabel() }
+    Shortcut { sequence: "Ctrl+L"; enabled: !win.batchBusy && !editor.opened && !libraryEditor.opened; onActivated: { win.stage = 0; win.goTo(0); barcode.selectAll() } }
+    Shortcut { sequence: "Ctrl+P"; enabled: win.mode === 1; onActivated: confirmation.printLabels() }
     Shortcut { sequence: "Ctrl+Q"; onActivated: win.close() }
     Shortcut { sequence: "F1"; onActivated: shortcuts.open() }
 
@@ -138,7 +242,7 @@ ApplicationWindow {
                 valueRole: "id"
                 currentIndex: backend.libraries.findIndex(entry => entry.id === win.libraryId)
                 displayText: win.library.name || qsTr("Choose a library")
-                enabled: !backend.busy && win.mode !== 1
+                enabled: !win.batchBusy && win.mode !== 1
                 onActivated: win.selectLibrary(currentValue)
             }
         }
@@ -149,80 +253,171 @@ ApplicationWindow {
             Layout.fillHeight: true
 
             Item {
-                RowLayout {
+                StackLayout {
                     anchors.fill: parent
-                    spacing: 18
-                    Panel {
-                        Layout.preferredWidth: 390
-                        Layout.fillHeight: true
-                        ColumnLayout {
+                    currentIndex: win.stage
+                    Item {
+                        RowLayout {
                             anchors.fill: parent
-                            anchors.margins: 20
-                            Label { text: qsTr("Scan a book"); font.pixelSize: 22; font.bold: true }
-                            Caption { Layout.fillWidth: true; text: qsTr("Scan the item barcode or type it and press Enter.") }
-                            TextField {
-                                id: barcode
-                                objectName: "barcode"
+                            spacing: 18
+                            Panel {
+                                Layout.preferredWidth: 355
+                                Layout.fillHeight: true
+                                ColumnLayout {
+                                    anchors.fill: parent
+                                    anchors.margins: 20
+                                    Label { text: qsTr("Scan books"); font.pixelSize: 22; font.bold: true }
+                                    Caption { Layout.fillWidth: true; text: qsTr("Scan each barcode or type it and press Enter to add it to the batch.") }
+                                    TextField {
+                                        id: barcode
+                                        objectName: "barcode"
+                                        Layout.fillWidth: true
+                                        placeholderText: qsTr("Item barcode")
+                                        selectByMouse: true
+                                        onAccepted: win.addBarcode()
+                                    }
+                                    RowLayout {
+                                        Button { text: qsTr("Add barcode"); enabled: barcode.text.trim().length > 0; onClicked: win.addBarcode() }
+                                        Button {
+                                            text: qsTr("Try a sample")
+                                            onClicked: win.loadSample()
+                                        }
+                                    }
+                                    Caption {
+                                        Layout.fillWidth: true
+                                        visible: !win.libraryId
+                                        text: qsTr("Add a library to connect to Koha.")
+                                    }
+                                    Button { visible: !win.libraryId; text: qsTr("Add library"); onClicked: libraryEditor.edit({}) }
+                                    Item { Layout.fillHeight: true }
+                                }
+                            }
+                            Panel {
                                 Layout.fillWidth: true
-                                placeholderText: qsTr("Item barcode")
-                                enabled: !backend.busy
-                                selectByMouse: true
-                                onAccepted: win.scan()
+                                Layout.fillHeight: true
+                                ColumnLayout {
+                                    anchors.fill: parent
+                                    anchors.margins: 20
+                                    Label { text: qsTr("Barcode queue"); font.pixelSize: 22; font.bold: true }
+                                    Caption {
+                                        Layout.fillWidth: true
+                                        text: win.queued.length ? qsTr("%1 barcode(s) ready to submit.").arg(win.queued.length)
+                                                                : qsTr("Scanned barcodes appear here.")
+                                    }
+                                    ListView {
+                                        Layout.fillWidth: true
+                                        Layout.fillHeight: true
+                                        clip: true
+                                        model: win.queued
+                                        delegate: RowLayout {
+                                            id: queuedRow
+                                            required property string modelData
+                                            required property int index
+                                            width: ListView.view.width - 12
+                                            Label { text: queuedRow.modelData; Layout.fillWidth: true }
+                                            Button {
+                                                text: qsTr("Remove")
+                                                Accessible.name: qsTr("Remove barcode %1").arg(queuedRow.modelData)
+                                                onClicked: win.queued = win.queued.filter((entry, index) => index !== queuedRow.index)
+                                            }
+                                        }
+                                        ScrollBar.vertical: ScrollBar {}
+                                    }
+                                    Button {
+                                        objectName: "submitBatch"
+                                        Layout.alignment: Qt.AlignRight
+                                        text: qsTr("Submit to Koha")
+                                        enabled: win.queued.length > 0 && !!win.libraryId
+                                        onClicked: win.submit()
+                                    }
+                                }
                             }
-                            RowLayout {
-                                Button { text: qsTr("Look up"); enabled: !backend.busy && barcode.text.trim().length > 0; onClicked: win.scan() }
-                                Button { text: qsTr("Try a sample"); enabled: !backend.busy; onClicked: { win.sample = true; backend.demo() } }
-                            }
-                            BusyIndicator { running: backend.busy; visible: running }
-                            Caption {
-                                Layout.fillWidth: true
-                                visible: !win.libraryId
-                                text: qsTr("Add a library to connect to Koha.")
-                            }
-                            Button { visible: !win.libraryId; text: qsTr("Add library"); onClicked: libraryEditor.edit({}) }
-                            Item { Layout.fillHeight: true }
                         }
                     }
 
-                    Panel {
-                        Layout.fillWidth: true
-                        Layout.fillHeight: true
-                        ColumnLayout {
+                    Item {
+                        Panel {
                             anchors.fill: parent
-                            anchors.margins: 20
-                            Label { text: qsTr("Choose a template"); font.pixelSize: 22; font.bold: true }
-                            Label {
-                                Layout.fillWidth: true
-                                text: backend.item.AJ || ""
-                                visible: text.length > 0
-                                font.bold: true
-                                wrapMode: Text.Wrap
-                            }
-                            Caption {
-                                Layout.fillWidth: true
-                                visible: Boolean(backend.item.AB)
-                                text: qsTr("Barcode %1  ·  Permanent location %2  ·  Current location %3")
-                                    .arg(backend.item.AB || "—").arg(backend.item.AQ || "—").arg(backend.item.AP || "—")
-                            }
-                            Caption {
-                                Layout.fillWidth: true
-                                visible: win.matches.length === 0
-                                text: backend.item.AB ? qsTr("No templates match this item. Check the library’s template rules.")
-                                                      : qsTr("Matching templates appear after a lookup.")
-                            }
-                            ListView {
-                                Layout.fillWidth: true
-                                Layout.fillHeight: true
-                                clip: true
-                                model: win.matches
-                                delegate: ItemDelegate {
-                                    required property var modelData
-                                    width: ListView.view.width
-                                    objectName: "matchingTemplate"
-                                    text: modelData.name
-                                    onClicked: win.review(modelData)
+                            ColumnLayout {
+                                anchors.fill: parent
+                                anchors.margins: 20
+                                RowLayout {
+                                    Layout.fillWidth: true
+                                    Label { text: qsTr("Choose templates"); font.pixelSize: 22; font.bold: true }
+                                    Item { Layout.fillWidth: true }
+                                    BusyIndicator { visible: win.batchBusy; running: visible; Layout.preferredHeight: 36; Layout.preferredWidth: 36 }
+                                    Caption {
+                                        text: qsTr("%1 of %2 looked up").arg(win.countFinished).arg(win.results.length)
+                                        visible: win.batchBusy
+                                    }
                                 }
-                                ScrollBar.vertical: ScrollBar {}
+                                ListView {
+                                    Layout.fillWidth: true
+                                    Layout.fillHeight: true
+                                    model: win.results
+                                    clip: true
+                                    spacing: 8
+                                    delegate: Panel {
+                                        id: resultRow
+                                        required property var modelData
+                                        readonly property var options: win.optionsFor(modelData.record)
+                                        width: ListView.view.width - 14
+                                        height: resultContents.implicitHeight + 18
+                                        RowLayout {
+                                            id: resultContents
+                                            anchors.fill: parent
+                                            anchors.margins: 9
+                                            ColumnLayout {
+                                                Layout.fillWidth: true
+                                                Label {
+                                                    Layout.fillWidth: true
+                                                    text: resultRow.modelData.record.AJ || resultRow.modelData.barcode
+                                                    elide: Text.ElideRight
+                                                    font.bold: true
+                                                }
+                                                Caption {
+                                                    Layout.fillWidth: true
+                                                    text: resultRow.modelData.error ||
+                                                        (resultRow.modelData.done && resultRow.modelData.record.AB
+                                                         ? qsTr("Barcode %1  ·  Permanent location %2  ·  Current location %3")
+                                                            .arg(resultRow.modelData.barcode).arg(resultRow.modelData.record.AQ || "—")
+                                                            .arg(resultRow.modelData.record.AP || "—")
+                                                         : qsTr("Waiting for lookup…"))
+                                                }
+                                            }
+                                            ComboBox {
+                                                objectName: "matchingTemplate"
+                                                Layout.preferredWidth: 250
+                                                visible: !!resultRow.modelData.record.AB
+                                                enabled: resultRow.options.length > 0
+                                                model: resultRow.options
+                                                textRole: "name"
+                                                valueRole: "id"
+                                                currentIndex: resultRow.options.findIndex(entry => entry.id === win.selected[resultRow.modelData.barcode])
+                                                displayText: currentIndex >= 0 ? currentText : count ? qsTr("Select template") : qsTr("No matching templates")
+                                                Accessible.name: qsTr("Template for %1").arg(resultRow.modelData.record.AJ || resultRow.modelData.barcode)
+                                                onActivated: win.selectTemplate(resultRow.modelData.barcode, currentValue)
+                                            }
+                                            Button {
+                                                text: qsTr("Remove")
+                                                enabled: !win.batchBusy
+                                                onClicked: win.removeResult(resultRow.modelData.barcode)
+                                            }
+                                        }
+                                    }
+                                    ScrollBar.vertical: ScrollBar {}
+                                }
+                                RowLayout {
+                                    Layout.fillWidth: true
+                                    Button { text: qsTr("Back to barcodes"); enabled: !win.batchBusy; onClicked: { win.stage = 0; barcode.forceActiveFocus() } }
+                                    Item { Layout.fillWidth: true }
+                                    Button {
+                                        objectName: "reviewBatch"
+                                        text: qsTr("Review labels")
+                                        enabled: win.canReview
+                                        onClicked: win.prepareReview()
+                                    }
+                                }
                             }
                         }
                     }
@@ -231,103 +426,112 @@ ApplicationWindow {
 
             Item {
                 id: confirmation
-                property var label: ({})
-                property var lines: []
-                readonly property var rendered: backend.preview(label, lines)
-                function reset(template, resolved) {
-                    label = template
-                    reviewRows.clear()
-                    for (const line of resolved)
-                        reviewRows.append(line)
-                    refresh()
+                function printLabels() {
+                    return backend.printBatch(win.reviewJobs)
                 }
-                function refresh() {
-                    const collected = []
-                    for (let i = 0; i < reviewRows.count; ++i) {
-                        const row = reviewRows.get(i)
-                        collected.push({text: row.text, font: row.font, points: row.points, bold: row.bold})
-                    }
-                    lines = collected
-                }
-                function printLabel() {
-                    return backend.print(label, lines)
-                }
-                ListModel { id: reviewRows }
-                RowLayout {
+                ColumnLayout {
                     anchors.fill: parent
-                    spacing: 18
-                    Panel {
+                    spacing: 12
+                    RowLayout {
+                        Layout.fillWidth: true
+                        Label { text: qsTr("Review labels"); font.pixelSize: 22; font.bold: true }
+                        Item { Layout.fillWidth: true }
+                        Caption { text: qsTr("%1 label(s)").arg(win.reviewJobs.length) }
+                    }
+                    ScrollView {
                         Layout.fillWidth: true
                         Layout.fillHeight: true
+                        contentWidth: availableWidth
+                        clip: true
                         ColumnLayout {
-                            anchors.fill: parent
-                            anchors.margins: 20
-                            Label { text: qsTr("Review label"); font.pixelSize: 22; font.bold: true }
-                            Caption { Layout.fillWidth: true; text: confirmation.label.name || "" }
-                            ListView {
-                                Layout.fillWidth: true
-                                Layout.fillHeight: true
-                                model: reviewRows
-                                clip: true
-                                spacing: 8
-                                delegate: ColumnLayout {
-                                    id: reviewLine
+                            width: parent.width
+                            spacing: 12
+                            Repeater {
+                                model: win.reviewJobs
+                                delegate: Panel {
+                                    id: jobCard
+                                    required property var modelData
                                     required property int index
-                                    required property string code
-                                    required property string text
-                                    required property bool missing
-                                    width: ListView.view.width - 14
-                                    Label { text: reviewLine.code ? win.fieldName(reviewLine.code) : qsTr("Fixed text") }
-                                    Caption {
-                                        text: qsTr("Koha did not return this field. You can enter it here.")
-                                        visible: reviewLine.missing && editLine.text.trim().length === 0
-                                        Layout.fillWidth: true
-                                    }
-                                    TextArea {
-                                        id: editLine
-                                        objectName: "reviewText"
-                                        Layout.fillWidth: true
-                                        text: reviewLine.text
-                                        wrapMode: TextEdit.Wrap
-                                        selectByMouse: true
-                                        onTextChanged: if (reviewLine.index < reviewRows.count && text !== reviewLine.text) {
-                                            reviewRows.setProperty(reviewLine.index, "text", text)
-                                            confirmation.refresh()
+                                    property var rendered: backend.preview(modelData.label, modelData.lines)
+                                    Layout.fillWidth: true
+                                    implicitHeight: Math.max(288, jobContents.implicitHeight + 32)
+                                    RowLayout {
+                                        id: jobContents
+                                        anchors.fill: parent
+                                        anchors.margins: 16
+                                        spacing: 18
+                                        ColumnLayout {
+                                            Layout.fillWidth: true
+                                            Layout.alignment: Qt.AlignTop
+                                            Label {
+                                                Layout.fillWidth: true
+                                                text: jobCard.modelData.title
+                                                wrapMode: Text.Wrap
+                                                font.bold: true
+                                            }
+                                            Caption {
+                                                Layout.fillWidth: true
+                                                text: qsTr("%1 · %2").arg(jobCard.modelData.barcode).arg(jobCard.modelData.label.name)
+                                            }
+                                            Repeater {
+                                                model: jobCard.modelData.lines
+                                                delegate: ColumnLayout {
+                                                    id: lineEditor
+                                                    required property var modelData
+                                                    required property int index
+                                                    Layout.fillWidth: true
+                                                    Label { text: lineEditor.modelData.code ? win.fieldName(lineEditor.modelData.code) : qsTr("Fixed text") }
+                                                    Caption {
+                                                        Layout.fillWidth: true
+                                                        visible: lineEditor.modelData.missing && editedText.text.trim().length === 0
+                                                        text: qsTr("Koha did not return this field. You can enter it here.")
+                                                    }
+                                                    TextArea {
+                                                        id: editedText
+                                                        objectName: "reviewText"
+                                                        Layout.fillWidth: true
+                                                        text: lineEditor.modelData.text
+                                                        Accessible.name: lineEditor.modelData.code ? win.fieldName(lineEditor.modelData.code) : qsTr("Fixed text")
+                                                        wrapMode: TextEdit.Wrap
+                                                        selectByMouse: true
+                                                        onTextChanged: if (text !== lineEditor.modelData.text) {
+                                                            const job = win.reviewJobs[jobCard.index]
+                                                            job.lines[lineEditor.index].text = text
+                                                            jobCard.rendered = backend.preview(job.label, job.lines)
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                            Caption {
+                                                Layout.fillWidth: true
+                                                text: qsTr("Text exceeds the label. Shorten it or adjust the template.")
+                                                visible: !jobCard.rendered.fits
+                                                color: theme.colors.red || theme.foreground
+                                            }
+                                        }
+                                        ColumnLayout {
+                                            Layout.preferredWidth: 225
+                                            Layout.alignment: Qt.AlignTop
+                                            Caption {
+                                                text: qsTr("%1 × %2 mm").arg(jobCard.modelData.label.width).arg(jobCard.modelData.label.height)
+                                            }
+                                            LabelPreview {
+                                                Layout.fillWidth: true
+                                                Layout.preferredHeight: 225
+                                                rendered: jobCard.rendered
+                                            }
                                         }
                                     }
                                 }
-                                ScrollBar.vertical: ScrollBar {}
-                            }
-                            RowLayout {
-                                Button { text: qsTr("Choose another template"); onClicked: win.goTo(0) }
-                                Button { text: qsTr("New scan"); enabled: !backend.busy; onClicked: { win.goTo(0); win.resetScan() } }
-                                Item { Layout.fillWidth: true }
-                                Button {
-                                    text: qsTr("Print")
-                                    enabled: confirmation.rendered.fits
-                                    onClicked: confirmation.printLabel()
-                                }
                             }
                         }
                     }
-                    Panel {
-                        Layout.preferredWidth: 300
-                        Layout.fillHeight: true
-                        ColumnLayout {
-                            anchors.fill: parent
-                            anchors.margins: 20
-                            Label { text: qsTr("Print preview"); font.pixelSize: 20; font.bold: true }
-                            Caption {
-                                text: confirmation.label.width ? qsTr("%1 × %2 mm").arg(confirmation.label.width).arg(confirmation.label.height) : ""
-                            }
-                            LabelPreview { Layout.fillWidth: true; Layout.fillHeight: true; rendered: confirmation.rendered }
-                            Caption {
-                                Layout.fillWidth: true
-                                text: qsTr("Text exceeds the label. Shorten it or adjust the template.")
-                                visible: !confirmation.rendered.fits
-                                color: theme.colors.red || theme.foreground
-                            }
-                        }
+                    RowLayout {
+                        Layout.fillWidth: true
+                        Button { text: qsTr("Back to templates"); onClicked: win.goTo(0) }
+                        Button { text: qsTr("New batch"); onClicked: newBatchDialog.open() }
+                        Item { Layout.fillWidth: true }
+                        Button { text: qsTr("Print batch"); onClicked: confirmation.printLabels() }
                     }
                 }
             }
@@ -416,7 +620,7 @@ ApplicationWindow {
                 }
             }
         }
-        Caption { Layout.fillWidth: true; text: backend.status; visible: text.length > 0 }
+        Caption { Layout.fillWidth: true; text: win.batchNote || (win.batchBusy ? "" : backend.status); visible: text.length > 0 }
     }
 
     function fieldName(code) {
@@ -748,6 +952,18 @@ ApplicationWindow {
     }
 
     Dialog {
+        id: newBatchDialog
+        title: qsTr("Start a new batch?")
+        width: 430
+        anchors.centerIn: Overlay.overlay
+        modal: true
+        background: Panel {}
+        standardButtons: Dialog.Yes | Dialog.Cancel
+        contentItem: Caption { text: qsTr("The current barcode queue and label edits will be cleared.") }
+        onAccepted: win.resetBatch()
+    }
+
+    Dialog {
         id: shortcuts
         width: 375
         objectName: "help"
@@ -757,7 +973,7 @@ ApplicationWindow {
         background: Panel {}
         standardButtons: Dialog.Close
         contentItem: Label {
-            text: qsTr("Enter   Look up the barcode\nCtrl+L   Focus the barcode\nCtrl+P   Print the reviewed label\nCtrl+Q   Quit\nF1   Show shortcuts")
+            text: qsTr("Enter   Add the barcode to the queue\nCtrl+L   Focus the barcode\nCtrl+P   Print the reviewed label\nCtrl+Q   Quit\nF1   Show shortcuts")
         }
     }
 }

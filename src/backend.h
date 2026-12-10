@@ -34,11 +34,12 @@ public:
     Q_INVOKABLE QVariantList matchingTemplates(const QVariantList &templates, const QVariantMap &item) const;
     Q_INVOKABLE QVariantList resolve(const QVariantMap &label, const QVariantMap &item) const;
     Q_INVOKABLE QVariantMap preview(const QVariantMap &label, const QVariantList &lines) const;
-    Q_INVOKABLE bool print(const QVariantMap &label, const QVariantList &lines);
+    Q_INVOKABLE bool printBatch(const QVariantList &jobs);
 
 signals:
     void librariesChanged();
     void lookupChanged();
+    void lookupFinished(const QVariantMap &item, const QString &error);
     void statusChanged();
 
 private:

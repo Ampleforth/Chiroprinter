@@ -1,6 +1,6 @@
 # Chiroprinter
 
-Chiroprinter helps library catalogers print book spine labels from Koha. Scan an item barcode, choose a matching template, review the populated label, and print through the system print dialog.
+Chiroprinter helps library catalogers print book spine labels from Koha. Scan a batch of item barcodes, choose a matching template for each item, review the populated labels, and print them together through the system print dialog.
 
 ## Run on Omarchy
 
@@ -25,15 +25,18 @@ See the [Koha SIP2 manual](https://koha-community.org/manual/latest/en/html/apis
 
 ## Review and print
 
-Set the scanner to act as a keyboard and send Enter after the barcode. Choose a matching template and review the generated label. Edit any text in the confirmation screen. These edits apply to the current print job. If Koha omits a field, enter its value in review. If text exceeds the label, shorten it or change the template. Use **New scan** to start the next item.
+1. Set the scanner to act as a keyboard and send Enter after each barcode. When the queue is ready, select **Submit to Koha**. The app looks up each barcode and displays its title and Koha locations.
+2. Choose a matching template from each item's dropdown. If a lookup fails or an item has no matching templates, correct the library or template settings and retry, or remove that item from the batch.
+3. Select **Review labels**. Check each preview and make any final edits. These edits apply to this batch. If Koha omits a field, you can fill it in during review.
+4. Select **Print batch** to send all reviewed labels in scan order as one print job. Use **New batch** to clear the queue and start again.
 
-Chiroprinter prints one label at actual size, at the top-left of the printer’s available area, with a 2 mm design inset. Select the matching stock size in the printer driver. On a larger page, the label keeps its template dimensions. Test a single label on the target stock before production use.
+Chiroprinter prints one label per page at actual size, at the top-left of the printer’s available area, with a 2 mm design inset. The batch uses one stock size. If labels in the batch have different dimensions, choose stock big enough for the largest width and height. Test the first job on the target stock before production use.
 
 | Shortcut | Action |
 | --- | --- |
-| Enter | Look up the barcode |
+| Enter | Add the barcode to the queue |
 | Ctrl+L | Focus and select the barcode |
-| Ctrl+P | Open print dialog from review |
+| Ctrl+P | Open the batch print dialog from review |
 | Ctrl+Q | Quit |
 | F1 | Show shortcuts |
 
