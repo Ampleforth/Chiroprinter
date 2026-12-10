@@ -247,7 +247,8 @@ private slots:
         Backend backend(path, nullptr, &credentials);
         const auto branchId = backend.branches().first().toMap().value("id").toString();
         backend.lookup(branchId, "001+2");
-        auto respond = [&](const QByteArray &start, const QByteArray &required, const QByteArray &body, const QByteArray &type) {
+        auto respond = [&](const QByteArray &start, const QByteArray &required, const QByteArray &body, const QByteArray &type,
+                           const QByteArray &status = "200 OK") {
             QTRY_VERIFY(server.hasPendingConnections());
             auto *socket = server.nextPendingConnection();
             QByteArray request;
@@ -256,7 +257,7 @@ private slots:
                 return request.contains(required);
             })());
             QVERIFY2(request.startsWith(start), request);
-            socket->write("HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Type: " + type
+            socket->write("HTTP/1.1 " + status + "\r\nConnection: close\r\nContent-Type: " + type
                           + "\r\nContent-Length: " + QByteArray::number(body.size()) + "\r\n\r\n" + body);
             socket->disconnectFromHost();
         };
@@ -297,6 +298,19 @@ private slots:
         respond("GET /api/v1/items?external_id=unknown", "Bearer mock-token", "[]", "application/json");
         QTRY_VERIFY(!backend.busy());
         QVERIFY(backend.item().isEmpty());
+        Backend denied(path, nullptr, &credentials);
+        denied.lookup(branchId, "001+2");
+        respond("POST /api/v1/oauth/token ", "client_secret=demo%26secret",
+                "{\"error\":\"Unimplemented grant type\"}", "application/json", "400 Bad Request");
+        QTRY_VERIFY(!denied.busy());
+        QVERIFY(denied.status().contains("RESTOAuth2ClientCredentials"));
+        denied.lookup(branchId, "001+2");
+        respond("POST /api/v1/oauth/token ", "client_secret=demo%26secret",
+                "{\"error\":\"private details\"}", "application/json", "403 Forbidden");
+        QTRY_VERIFY(!denied.busy());
+        QVERIFY(denied.status().contains("HTTP 403"));
+        QVERIFY(!denied.status().contains("private details"));
+
     }
 
     void sharesBranchesWithoutWorkstationSettings() {

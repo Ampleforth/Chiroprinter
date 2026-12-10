@@ -142,15 +142,37 @@ void KohaApi::lookup(const QVariantMap &settings, const QString &secret, const Q
     auto req = request("oauth/token");
     req.setHeader(QNetworkRequest::ContentTypeHeader, "application/x-www-form-urlencoded");
     QByteArray form = "grant_type=client_credentials&client_id=" + QUrl::toPercentEncoding(clientId)
-        + "&client_secret=" + QUrl::toPercentEncoding(secret);
+        + "&client_secret=" + QUrl::toPercentEncoding(secret.trimmed());
     auto *reply = m_network.post(req, form);
     connect(reply, &QNetworkReply::finished, this, [this, reply] {
         const auto response = QJsonDocument::fromJson(reply->readAll()).object();
         reply->deleteLater();
         m_token = response.value("access_token").toString().toUtf8();
-        if (reply->error() != QNetworkReply::NoError || m_token.isEmpty()) {
+        const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+        if (status != 200 || reply->error() != QNetworkReply::NoError || m_token.isEmpty()) {
             m_token.clear();
-            finish({}, tr("Koha API authentication failed. Check the URL, API credentials and OAuth2 settings."));
+            const auto error = response.value("error").toString();
+            QString message;
+            if (status == 400 && error.compare("Unimplemented grant type", Qt::CaseInsensitive) == 0) {
+                message = tr("Koha has not enabled OAuth2 client credentials. Check RESTOAuth2ClientCredentials and the server’s OAuth2 module.");
+            } else if (status == 401 || status == 403) {
+                message = tr("The token request was denied (HTTP %1). Check that the client ID and secret match an active Koha API key and that the staff API is reachable.").arg(status);
+            } else if (status == 404) {
+                message = tr("The Koha token endpoint was not found (HTTP 404). Check the staff base URL and whether it exposes /api/v1/oauth/token.");
+            } else if (status >= 300 && status < 400) {
+                message = tr("The Koha token request was redirected (HTTP %1). Enter the final staff HTTPS URL in Settings.").arg(status);
+            } else if (reply->error() == QNetworkReply::SslHandshakeFailedError) {
+                message = tr("Could not establish a secure connection to Koha. Check the HTTPS address and certificate trust.");
+            } else if (reply->error() == QNetworkReply::TimeoutError) {
+                message = tr("The Koha token request timed out.");
+            } else if (status == 200) {
+                message = tr("The staff URL replied without a Koha access token. Check that it points to the Koha API server.");
+            } else if (status > 0) {
+                message = tr("The Koha token request failed (HTTP %1). Check the staff URL and OAuth2 configuration.").arg(status);
+            } else {
+                message = tr("Could not reach the Koha token endpoint. Check the staff HTTPS address and network connection.");
+            }
+            finish({}, message);
             return;
         }
         m_expiry = QDateTime::currentDateTimeUtc().addSecs(qMax(0, response.value("expires_in").toInt(0) - 15));

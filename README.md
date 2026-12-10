@@ -21,6 +21,8 @@ Choose **Try a sample** to try the review workflow without a Koha connection. Us
 
 The client obtains an OAuth2 token, queries the item by exact barcode and reads its linked MARC record. **SIP settings** remain accessible from the Koha API tab for older setups. An existing SIP configuration stays active until you save API settings. SIP can use deployment-specific custom tags and can return a stored barcode that differs from the original scan. See the [Koha REST API reference](https://api.koha-community.org/) and [SIP2 manual](https://koha-community.org/manual/latest/en/html/apis_protocols.html#sip2).
 
+A token error mentioning an unimplemented grant means the server needs OAuth2 client credentials enabled and the OAuth2 server module installed. A denied token request calls for checking that the ID and secret belong to an active API key and that the staff API is reachable.
+
 ## Create templates
 
 In **Templates**, add a label for the selected branch. Use fixed text for prefixes, or choose an item or MARC field. Each line has its own font, size, weight, capitalization, and optional prefix. **Split words** puts each whitespace-separated part on its own line. Dracula colors link rows to their text in the builder's preview. The review and print output use black text.
