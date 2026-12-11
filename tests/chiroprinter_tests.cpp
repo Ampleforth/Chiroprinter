@@ -692,7 +692,7 @@ private slots:
             return backend.preview(stock, text, false);
         };
         auto shortStock = label;
-        shortStock.insert("height", 10.0);
+        shortStock.insert("height", 15.0);
         const auto shortPreview = preview(shortStock, lines);
         QVERIFY(shortPreview.value("fits").toBool());
         const auto imageUrl = shortPreview.value("image").toString().toLatin1();
@@ -709,8 +709,9 @@ private slots:
             }
         }
         const int sideInset = qCeil(image.width() * (25.4 / 8) / label.value("width").toDouble());
+        const int topInset = qCeil(image.height() * (25.4 / 8) / shortStock.value("height").toDouble());
         QVERIFY(firstInkColumn >= sideInset && firstInkColumn < image.width());
-        QVERIFY(firstInkRow < sideInset);
+        QVERIFY(firstInkRow >= topInset && firstInkRow < image.height());
 
         auto wrapped = lines.at(0).toMap();
         wrapped.insert("text", "WWWWWW WWWWWW");
@@ -731,20 +732,24 @@ private slots:
             Qt::AlignLeft | Qt::AlignTop | Qt::TextWordWrap, fiveLines).height();
         reference.end();
         auto tightStock = label;
-        tightStock.insert("height", (previousHeight - 1) / 12.0);
+        tightStock.insert("height", (previousHeight + topInset - 1) / 12.0);
         QVERIFY(preview(tightStock, {compact}).value("fits").toBool());
         auto overflow = lines.at(0).toMap();
         overflow.insert("text", QString(20, 'W'));
         QVERIFY(!preview(label, {overflow}).value("fits").toBool());
 #ifdef Q_OS_LINUX
-        const auto pdfPath = dir.filePath("label.pdf");
+        auto pdfPath = dir.filePath("label.pdf");
+        QPageSize simulatedStock;
+        QMarginsF simulatedMargins(0, 1, 0, 1);
         QTimer finishDialog;
         connect(&finishDialog, &QTimer::timeout, this, [&] {
             for (auto *widget : QApplication::topLevelWidgets()) {
                 if (auto *dialog = qobject_cast<QPrintDialog *>(widget); dialog && dialog->isVisible()) {
                     dialog->printer()->setOutputFormat(QPrinter::PdfFormat);
                     dialog->printer()->setOutputFileName(pdfPath);
-                    dialog->printer()->setPageMargins(QMarginsF(0, 1, 0, 1), QPageLayout::Millimeter);
+                    if (simulatedStock.isValid())
+                        dialog->printer()->setPageSize(simulatedStock);
+                    dialog->printer()->setPageMargins(simulatedMargins, QPageLayout::Millimeter);
                     finishDialog.stop();
                     dialog->QDialog::done(QDialog::Accepted);
                     return;
@@ -765,6 +770,25 @@ private slots:
         QVERIFY(mediaBox.hasMatch());
         QVERIFY(qAbs(mediaBox.captured(1).toDouble() - 90.0) < 1);
         QVERIFY(qAbs(mediaBox.captured(2).toDouble() - 72.0) < 1);
+
+        simulatedStock = QPageSize(QSizeF(24, 19), QPageSize::Millimeter, "Small label", QPageSize::ExactMatch);
+        simulatedMargins = QMarginsF(4, 4, 3, 1);
+        pdfPath = dir.filePath("fits-actual-printable-area.pdf");
+        finishDialog.start(25);
+        QVERIFY2(backend.printBatch({job}), qPrintable(backend.status()));
+        QVERIFY(QFileInfo(pdfPath).size() > 0);
+
+        auto wideLine = lines.first().toMap();
+        wideLine.insert("text", "WWWWWW");
+        const QVariantList wideLines{wideLine};
+        QVERIFY(preview(label, wideLines).value("fits").toBool());
+        const QVariantMap wideJob{{"label", label}, {"lines", wideLines}};
+        pdfPath = dir.filePath("clipped.pdf");
+        finishDialog.start(25);
+        QVERIFY(!backend.printBatch({job, wideJob}));
+        QVERIFY(backend.status().startsWith("Label 2 would be clipped."));
+        QVERIFY(backend.status().contains("The printer reports"));
+        QVERIFY(!QFile::exists(pdfPath));
 #endif
     }
 

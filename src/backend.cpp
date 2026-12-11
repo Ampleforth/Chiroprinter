@@ -13,6 +13,7 @@
 #include <QFontDatabase>
 #include <QImage>
 #include <QJsonDocument>
+#include <QLocale>
 #include <QPainter>
 #include <QPrintDialog>
 #include <QPrinter>
@@ -23,11 +24,12 @@
 #include <QStandardPaths>
 #include <QTextBoundaryFinder>
 #include <QTextLayout>
+#include <QTransform>
 #include <QUuid>
 
 namespace {
 constexpr int pixelsPerMm = 12;
-constexpr double labelSideInsetMm = 25.4 / 8.0;
+constexpr double labelInsetMm = 25.4 / 8.0;
 constexpr double lineTighteningPixels = 0.75 * 25.4 / 72 * pixelsPerMm;
 const QStringList draculaFields{"#8be9fd", "#ff79c6", "#50fa7b", "#bd93f9",
                                 "#ffb86c", "#f1fa8c", "#ff5555", "#f8f8f2"};
@@ -145,7 +147,6 @@ QSizeF dimensions(const QVariantMap &label) {
 struct RenderedLabel {
     QImage image;
     bool fits = false;
-    int textBottom = 0;
 };
 
 RenderedLabel render(const QVariantMap &label, const QVariantList &lines, bool colorFields = false) {
@@ -157,10 +158,10 @@ RenderedLabel render(const QVariantMap &label, const QVariantList &lines, bool c
     QPainter painter(&image);
     painter.setRenderHint(QPainter::TextAntialiasing);
     painter.setPen(Qt::black);
-    const int margin = qCeil(pixelsPerMm * labelSideInsetMm);
+    const int margin = qCeil(pixelsPerMm * labelInsetMm);
     const int width = image.width() - margin * 2;
-    qreal y = 0;
-    qreal bottom = 0;
+    qreal y = margin;
+    qreal bottom = margin;
     bool fits = true;
     QTextOption options(label.value("centered").toBool() ? Qt::AlignHCenter : Qt::AlignLeft);
     options.setWrapMode(QTextOption::WordWrap);
@@ -168,7 +169,7 @@ RenderedLabel render(const QVariantMap &label, const QVariantList &lines, bool c
         bottom = y + height;
         y = bottom - qMin(lineTighteningPixels, height * 0.06);
     };
-    painter.setClipRect(QRect(margin, 0, width, image.height()));
+    painter.setClipRect(QRect(margin, margin, width, image.height() - margin));
     for (qsizetype index = 0; index < lines.size(); ++index) {
         const auto line = lines.at(index).toMap();
         if (colorFields)
@@ -199,7 +200,35 @@ RenderedLabel render(const QVariantMap &label, const QVariantList &lines, bool c
         }
     }
     painter.end();
-    return {image, fits && bottom <= image.height(), qCeil(bottom)};
+    return {image, fits && bottom <= image.height()};
+}
+
+struct PrintPage {
+    QList<QRectF> marks;
+    QRectF bounds;
+};
+
+PrintPage blackMarks(const QImage &image, const QSizeF &size) {
+    PrintPage page;
+    const double scaleX = size.width() / image.width();
+    const double scaleY = size.height() / image.height();
+    // Use the same black marks for the fit check and the thermal print job.
+    for (int row = 0; row < image.height(); ++row) {
+        const auto *pixels = reinterpret_cast<const QRgb *>(image.constScanLine(row));
+        int run = -1;
+        for (int col = 0; col <= image.width(); ++col) {
+            const bool black = col < image.width() && qGray(pixels[col]) < 128;
+            if (black && run < 0) {
+                run = col;
+            } else if (!black && run >= 0) {
+                const QRectF mark(run * scaleX, row * scaleY, (col - run) * scaleX, scaleY);
+                page.marks.append(mark);
+                page.bounds = page.bounds.united(mark);
+                run = -1;
+            }
+        }
+    }
+    return page;
 }
 }
 
@@ -1003,33 +1032,29 @@ QVariantMap Backend::preview(const QVariantMap &label, const QVariantList &lines
 bool Backend::printBatch(const QVariantList &jobs) {
     if (jobs.isEmpty())
         return false;
-    struct Page {
-        QSizeF size;
-        QImage image;
-    };
-    QList<Page> pages;
+    QList<PrintPage> pages;
+#ifndef Q_OS_WIN
     QSizeF stock(0, 0);
-    double textHeight = 0;
+#endif
     for (qsizetype i = 0; i < jobs.size(); ++i) {
         const auto job = jobs.at(i).toMap();
         const auto label = job.value("label").toMap();
         const auto lines = job.value("lines").toList();
-        auto drawn = render(label, lines);
+        const auto drawn = render(label, lines);
         if (!drawn.fits) {
             report(tr("Label %1 does not fit. Check its text and dimensions.").arg(i + 1));
             return false;
         }
-        bool containsText = false;
-        for (const auto &line : lines)
-            containsText = containsText || !line.toMap().value("text").toString().trimmed().isEmpty();
-        if (!containsText) {
+        const auto size = dimensions(label);
+        auto page = blackMarks(drawn.image, size);
+        if (page.marks.isEmpty()) {
             report(tr("Enter text for label %1 before printing.").arg(i + 1));
             return false;
         }
-        const auto size = dimensions(label);
+#ifndef Q_OS_WIN
         stock = stock.expandedTo(size);
-        textHeight = qMax(textHeight, drawn.textBottom * size.height() / drawn.image.height());
-        pages.append({size, std::move(drawn.image)});
+#endif
+        pages.append(std::move(page));
     }
     const auto preferred = m_printSettings.value("printer").toString();
     const auto driver = preferred.isEmpty() ? QPrinterInfo::defaultPrinter() : QPrinterInfo::printerInfo(preferred);
@@ -1052,13 +1077,28 @@ bool Backend::printBatch(const QVariantList &jobs) {
     dialog.setOption(QAbstractPrintDialog::PrintSelection, false);
     if (dialog.exec() != QDialog::Accepted)
         return false;
-    const auto printLayout = printer.pageLayout();
-    const auto printable = printLayout.paintRect(QPageLayout::Millimeter);
-    const double left = qMax(0., printable.left() - labelSideInsetMm);
-    if (printable.right() + 0.15 < left + stock.width() - labelSideInsetMm
-        || printLayout.fullRect(QPageLayout::Millimeter).height() + 0.15 < stock.height()
-        || printable.height() + 0.15 < textHeight) {
-        report(tr("The selected printer's printable area is too small. Check the paper size and margins."));
+    const auto printable = printer.pageLayout().paintRect(QPageLayout::Millimeter);
+    // The painter origin is the printable area's corner. Apply each inset
+    // from the stock edge while respecting larger hardware margins.
+    const QPointF origin(-qMin(printable.left(), labelInsetMm), -qMin(printable.top(), labelInsetMm));
+    const QRectF available(QPointF(), printable.size());
+    constexpr double roundingMm = 0.15;
+    const auto fitArea = available.adjusted(-roundingMm, -roundingMm, roundingMm, roundingMm);
+    for (qsizetype i = 0; i < pages.size(); ++i) {
+        const auto ink = pages.at(i).bounds.translated(origin);
+        if (available.isValid() && fitArea.contains(ink))
+            continue;
+        const bool inches = m_printSettings.value("unit").toString() == "in";
+        const double divisor = inches ? 25.4 : 1.0;
+        const auto formatSize = [&](double width, double height) {
+            const QLocale locale;
+            return (inches ? tr("%1 × %2 in") : tr("%1 × %2 mm"))
+                .arg(locale.toString(qMax(0., width) / divisor, 'f', 2),
+                     locale.toString(qMax(0., height) / divisor, 'f', 2));
+        };
+        report(tr("Label %1 would be clipped. It needs %2 of printable space at its current position. The printer reports %3.")
+                   .arg(i + 1).arg(formatSize(ink.right(), ink.bottom()),
+                                   formatSize(available.width(), available.height())));
         return false;
     }
     QPainter painter;
@@ -1068,31 +1108,15 @@ bool Backend::printBatch(const QVariantList &jobs) {
     }
     const double x = printer.logicalDpiX() / 25.4;
     const double y = printer.logicalDpiY() / 25.4;
+    const QTransform toDevice(x, 0, 0, y, origin.x() * x, origin.y() * y);
     for (qsizetype i = 0; i < pages.size(); ++i) {
         if (i > 0 && !printer.newPage()) {
             painter.end();
             report(tr("The print job stopped while preparing label %1. Check the printer queue before retrying.").arg(i + 1));
             return false;
         }
-        const auto &page = pages.at(i);
-        // Send black marks only. An opaque white/gray raster can cause dithering on thermal drivers.
-        const double leftPx = (left - printable.left()) * x;
-        const double scaleX = page.size.width() * x / page.image.width();
-        const double scaleY = page.size.height() * y / page.image.height();
-        QList<QRectF> marks;
-        for (int row = 0; row < page.image.height(); ++row) {
-            const auto *pixels = reinterpret_cast<const QRgb *>(page.image.constScanLine(row));
-            int run = -1;
-            for (int col = 0; col <= page.image.width(); ++col) {
-                const bool black = col < page.image.width() && qGray(pixels[col]) < 128;
-                if (black && run < 0) {
-                    run = col;
-                } else if (!black && run >= 0) {
-                    marks.append(QRectF(leftPx + run * scaleX, row * scaleY, (col - run) * scaleX, scaleY));
-                    run = -1;
-                }
-            }
-        }
+        const auto &marks = pages.at(i).marks;
+        painter.setWorldTransform(toDevice);
         painter.setPen(Qt::NoPen);
         painter.setBrush(Qt::black);
         painter.drawRects(marks.constData(), static_cast<int>(marks.size()));

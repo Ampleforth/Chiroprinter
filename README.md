@@ -51,7 +51,7 @@ Open **Templates**, select a branch, and choose **New template**. You can search
 
 ![Editable label previews for 1984, Fahrenheit 451, and The Giver](docs/screenshots/review-labels.png)
 
-The app prints black text at the top-left of the printer’s available area, with a 1/8-inch inset on each side. The printer controls the top and bottom printable area. If templates in the batch have different sizes, choose stock that can fit the widest and tallest labels.
+Previews and printouts use a 1/8-inch inset at the top, left, and right. The printer controls the printable area and label feed. Chiroprinter checks whether the black marks fit that area at their actual print size. If text would be clipped, the message identifies the label and shows the required and available dimensions.
 
 | Shortcut | Action |
 | --- | --- |
