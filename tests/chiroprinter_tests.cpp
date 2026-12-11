@@ -727,6 +727,11 @@ private slots:
         const int topInset = qCeil(image.height() * (25.4 / 16) / shortStock.value("height").toDouble());
         QVERIFY(appOrigin.x() < image.width() && appOrigin.y() < image.height());
         QCOMPARE(appOrigin - driverOrigin, QPoint(sideInset, topInset));
+        int feedOffset = 0;
+#ifdef Q_OS_WIN
+        feedOffset = qRound(12 * 25.4 * 3 / 32);
+        QVERIFY(driverOrigin.y() >= feedOffset);
+#endif
 
         auto wrapped = lines.at(0).toMap();
         wrapped.insert("text", "WWWWWW WWWWWW");
@@ -747,7 +752,7 @@ private slots:
             Qt::AlignLeft | Qt::AlignTop | Qt::TextWordWrap, fiveLines).height();
         reference.end();
         auto tightStock = label;
-        tightStock.insert("height", (previousHeight + topInset - 1) / 12.0);
+        tightStock.insert("height", (previousHeight + topInset + feedOffset - 1) / 12.0);
         QVERIFY(preview(tightStock, {compact}).value("fits").toBool());
         auto first = compact;
         first.insert("text", "A");

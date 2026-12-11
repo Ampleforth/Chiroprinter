@@ -31,6 +31,11 @@ namespace {
 constexpr int pixelsPerMm = 12;
 constexpr double labelSideInsetMm = 25.4 / 8.0;
 constexpr double labelTopInsetMm = 25.4 / 16.0;
+#ifdef Q_OS_WIN
+constexpr double labelFeedOffsetMm = 25.4 * (3.0 / 32.0);
+#else
+constexpr double labelFeedOffsetMm = 0;
+#endif
 constexpr double lineTighteningPixels = 0.75 * 25.4 / 72 * pixelsPerMm;
 const QStringList draculaFields{"#8be9fd", "#ff79c6", "#50fa7b", "#bd93f9",
                                 "#ffb86c", "#f1fa8c", "#ff5555", "#f8f8f2"};
@@ -160,7 +165,8 @@ RenderedLabel render(const QVariantMap &label, const QVariantList &lines, bool c
     painter.setRenderHint(QPainter::TextAntialiasing);
     painter.setPen(Qt::black);
     const int side = usePrinterMargins ? 0 : qCeil(pixelsPerMm * labelSideInsetMm);
-    const int top = usePrinterMargins ? 0 : qCeil(pixelsPerMm * labelTopInsetMm);
+    const int top = qRound(pixelsPerMm * labelFeedOffsetMm)
+        + (usePrinterMargins ? 0 : qCeil(pixelsPerMm * labelTopInsetMm));
     const int width = image.width() - side * 2;
     qreal y = top;
     qreal bottom = top;

@@ -51,7 +51,7 @@ Open **Templates**, select a branch, and choose **New template**. Branches and t
 
 ![Editable label previews for 1984, Fahrenheit 451, and The Giver](docs/screenshots/review-labels.png)
 
-**Use printer margins** is on by default in **Settings → Print settings**. The printer sets the margins and label feed. Previews show the template before the printer’s margins are applied. Turn the option off for a 1/16-inch top inset and 1/8-inch side insets. Chiroprinter sends the labels at their actual size. If the form selected in the Windows print dialog is smaller than the labels, Chiroprinter requests the needed stock size for that job. The driver controls which sizes it accepts and may clip text outside its printable area.
+**Use printer margins** is on by default in **Settings → Print settings**. The printer sets the margins and label feed. Previews show the template before the printer’s margins are applied. Turn the option off to add a 1/16-inch top inset and 1/8-inch side insets. Windows labels and their previews include a 3/32-inch downward adjustment to keep text clear of the top edge. Chiroprinter sends the labels at their actual size. If the form selected in the Windows print dialog is smaller than the labels, Chiroprinter requests the needed stock size for that job. The driver controls which sizes it accepts and may clip text outside its printable area.
 
 | Shortcut | Action |
 | --- | --- |
