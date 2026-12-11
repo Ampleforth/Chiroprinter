@@ -1,6 +1,5 @@
 import QtQuick
 import QtQuick.Controls
-import QtQuick.Controls.Material
 import QtQuick.Layouts
 import QtQuick.Dialogs
 
@@ -12,18 +11,34 @@ ApplicationWindow {
     minimumHeight: 590
     visible: true
     title: qsTr("Chiroprinter Beta")
-    readonly property color backgroundColor: "#282a36"
-    readonly property color foregroundColor: "#f8f8f2"
-    readonly property color selectionColor: "#bd93f9"
-    readonly property color editColor: "#f1fa8c"
-    readonly property color copyColor: "#8be9fd"
-    readonly property color dangerColor: "#ff5555"
+    readonly property var colors: backend.themes.find(entry => entry.id === backend.themeId) || backend.themes[0]
+    readonly property color backgroundColor: colors.background
+    readonly property color surfaceColor: colors.surface
+    readonly property color alternateColor: colors.background
+    readonly property color tableHeaderColor: colors.header
+    readonly property color activeColor: Qt.tint(colors.header, Qt.alpha(colors.accent, colors.light ? 0.12 : 0.16))
+    readonly property color gridColor: colors.grid
+    readonly property color foregroundColor: colors.text
+    readonly property color secondaryColor: colors.secondary
+    readonly property color selectionColor: colors.accent
+    readonly property color editColor: colors.edit
+    readonly property color copyColor: colors.copy
+    readonly property color dangerColor: colors.remove
     color: backgroundColor
-    Material.theme: Material.Dark
-    Material.accent: selectionColor
-    Material.background: backgroundColor
-    Material.foreground: foregroundColor
-    Overlay.modal: Rectangle { color: "#b021222c" }
+    palette.window: backgroundColor
+    palette.windowText: foregroundColor
+    palette.base: surfaceColor
+    palette.alternateBase: alternateColor
+    palette.button: tableHeaderColor
+    palette.buttonText: foregroundColor
+    palette.text: foregroundColor
+    palette.placeholderText: secondaryColor
+    palette.highlight: selectionColor
+    palette.highlightedText: colors.light ? "#ffffff" : surfaceColor
+    palette.mid: gridColor
+    palette.toolTipBase: tableHeaderColor
+    palette.toolTipText: foregroundColor
+    Overlay.modal: Rectangle { color: "#a014151c" }
 
     property int mode: 0
     property int stage: 0
@@ -190,14 +205,14 @@ ApplicationWindow {
     Shortcut { sequence: "F1"; onActivated: shortcuts.open() }
 
     component Caption: Label {
-        opacity: 0.78
+        color: win.secondaryColor
         wrapMode: Text.Wrap
     }
 
     component Panel: Rectangle {
-        color: Qt.tint(win.backgroundColor, Qt.alpha(win.foregroundColor, 0.045))
-        border.color: Qt.alpha(win.foregroundColor, 0.16)
-        radius: theme.radius
+        color: win.surfaceColor
+        border.color: win.gridColor
+        radius: 4
     }
 
     component ActionIcon: ToolButton {
@@ -205,28 +220,119 @@ ApplicationWindow {
         property string hint
         icon.width: 20
         icon.height: 20
-        implicitWidth: 44
-        implicitHeight: 44
+        implicitWidth: 40
+        implicitHeight: 36
         ToolTip.visible: hovered
         ToolTip.text: hint
         background: Rectangle {
             anchors.centerIn: parent
             width: Math.min(parent.width, 38)
             height: Math.min(parent.height, 38)
-            radius: theme.radius
-            color: action.down ? "#54586e" : action.hovered ? "#44475a" : "transparent"
+            radius: 3
+            color: action.down ? win.gridColor : action.hovered ? win.activeColor : "transparent"
             border.color: action.activeFocus ? action.icon.color : "transparent"
         }
     }
 
-    component BranchTableRow: Panel {
-        id: tableRow
-        property string branchName
+    component GridDivider: Rectangle {
+        Layout.preferredWidth: 1
+        Layout.fillHeight: true
+        color: win.gridColor
+    }
+
+    component GridRow: Rectangle {
         property bool heading: false
+        property bool alternate: false
+        color: heading ? win.tableHeaderColor : alternate ? win.alternateColor : win.surfaceColor
+        border.color: win.gridColor
+    }
+
+    component GridHeader: GridRow {
+        id: header
+        property string leading
+        property string middle
+        property real middleWidth: 0
+        property real actionWidth: 72
+        heading: true
+        implicitHeight: 36
+        RowLayout {
+            anchors.fill: parent
+            spacing: 0
+            Label {
+                Layout.fillWidth: true
+                Layout.leftMargin: 12
+                text: header.leading
+                color: win.secondaryColor
+                font.bold: true
+            }
+            GridDivider { visible: !!header.middle }
+            Label {
+                visible: !!header.middle
+                Layout.preferredWidth: header.middleWidth - 24
+                Layout.leftMargin: 12
+                Layout.rightMargin: 12
+                text: header.middle
+                color: win.secondaryColor
+                font.bold: true
+            }
+            GridDivider {}
+            Label {
+                Layout.preferredWidth: header.actionWidth
+                text: qsTr("Actions")
+                color: win.secondaryColor
+                font.bold: true
+                horizontalAlignment: Text.AlignHCenter
+            }
+        }
+    }
+
+    component NavigationButton: Button {
+        id: tab
+        implicitHeight: 34
+        leftPadding: 15
+        rightPadding: 15
+        contentItem: Label {
+            text: tab.text
+            color: tab.checked ? win.selectionColor : win.secondaryColor
+            font.bold: tab.checked
+            horizontalAlignment: Text.AlignHCenter
+            verticalAlignment: Text.AlignVCenter
+        }
+        background: Rectangle {
+            radius: 3
+            color: tab.checked ? win.activeColor : tab.hovered ? win.alternateColor : "transparent"
+            border.color: tab.activeFocus ? win.selectionColor : tab.checked ? win.gridColor : "transparent"
+        }
+    }
+
+    component PrimaryButton: Button {
+        id: primary
+        leftPadding: 12
+        rightPadding: 12
+        highlighted: true
+        contentItem: Label {
+            text: primary.text
+            color: primary.enabled ? win.foregroundColor : win.secondaryColor
+            font.bold: true
+            horizontalAlignment: Text.AlignHCenter
+            verticalAlignment: Text.AlignVCenter
+        }
+        background: Rectangle {
+            implicitHeight: 34
+            radius: 3
+            color: !primary.enabled ? win.alternateColor
+                : primary.down ? win.gridColor : primary.hovered ? win.activeColor : win.tableHeaderColor
+            border.color: primary.enabled ? win.selectionColor : win.gridColor
+            border.width: primary.activeFocus ? 2 : 1
+        }
+    }
+
+    component BranchTableRow: GridRow {
+        id: branchRow
+        property string branchName
         signal rename()
         signal remove()
-        implicitHeight: heading ? 38 : 52
-
+        implicitHeight: 50
         RowLayout {
             anchors.fill: parent
             spacing: 0
@@ -234,47 +340,31 @@ ApplicationWindow {
                 Layout.fillWidth: true
                 Layout.leftMargin: 12
                 Layout.rightMargin: 12
-                text: tableRow.branchName
-                font.bold: tableRow.heading
+                text: branchRow.branchName
                 elide: Text.ElideRight
             }
-            Rectangle { Layout.preferredWidth: 1; Layout.fillHeight: true; color: tableRow.border.color }
-            Item {
-                Layout.preferredWidth: 136
+            GridDivider {}
+            ActionIcon {
+                Layout.preferredWidth: 55
                 Layout.fillHeight: true
-                Label {
-                    anchors.centerIn: parent
-                    visible: tableRow.heading
-                    text: qsTr("Actions")
-                    font.bold: true
-                }
-                RowLayout {
-                    anchors.fill: parent
-                    spacing: 0
-                    visible: !tableRow.heading
-                    ActionIcon {
-                        Layout.fillWidth: true
-                        Layout.fillHeight: true
-                        icon.source: "qrc:/pencil.svg"
-                        icon.color: win.editColor
-                        Accessible.name: qsTr("Rename branch %1").arg(tableRow.branchName)
-                        hint: qsTr("Rename")
-                        enabled: !win.batchBusy
-                        onClicked: tableRow.rename()
-                    }
-                    Rectangle { Layout.preferredWidth: 1; Layout.fillHeight: true; color: tableRow.border.color }
-                    ActionIcon {
-                        objectName: tableRow.heading ? "" : "removeBranch"
-                        Layout.fillWidth: true
-                        Layout.fillHeight: true
-                        icon.source: "qrc:/trash.svg"
-                        icon.color: win.dangerColor
-                        Accessible.name: qsTr("Delete branch %1").arg(tableRow.branchName)
-                        hint: qsTr("Delete branch")
-                        enabled: !win.batchBusy
-                        onClicked: tableRow.remove()
-                    }
-                }
+                icon.source: "qrc:/pencil.svg"
+                icon.color: win.editColor
+                Accessible.name: qsTr("Rename branch %1").arg(branchRow.branchName)
+                hint: qsTr("Rename")
+                enabled: !win.batchBusy
+                onClicked: branchRow.rename()
+            }
+            GridDivider {}
+            ActionIcon {
+                objectName: "removeBranch"
+                Layout.preferredWidth: 56
+                Layout.fillHeight: true
+                icon.source: "qrc:/trash.svg"
+                icon.color: win.dangerColor
+                Accessible.name: qsTr("Delete branch %1").arg(branchRow.branchName)
+                hint: qsTr("Delete branch")
+                enabled: !win.batchBusy
+                onClicked: branchRow.remove()
             }
         }
     }
@@ -288,21 +378,35 @@ ApplicationWindow {
         id: resultList
         property bool showDetails: false
         clip: true
-        spacing: 8
+        spacing: 0
+        readonly property real templateWidth: Math.min(264, (width - 12) * 0.44)
         ScrollBar.vertical: ScrollBar {}
-        delegate: Panel {
+        header: GridHeader {
+            width: resultList.width - 12
+            leading: resultList.showDetails ? qsTr("Item") : qsTr("Barcode")
+            middle: resultList.showDetails ? qsTr("Template") : ""
+            middleWidth: resultList.templateWidth
+            visible: resultList.count > 0
+            height: visible ? implicitHeight : 0
+        }
+        delegate: GridRow {
             id: resultRow
             required property var modelData
+            required property int index
+            alternate: index % 2 !== 0
             readonly property var matchedBranch: win.branchFor(modelData.record)
             readonly property var options: win.optionsFor(modelData.record)
             width: ListView.view.width - 12
-            height: resultContents.implicitHeight + 18
+            height: Math.max(resultList.showDetails ? 58 : 42, recordDetails.implicitHeight + 16)
             RowLayout {
-                id: resultContents
                 anchors.fill: parent
-                anchors.margins: 9
+                spacing: 0
                 ColumnLayout {
+                    id: recordDetails
                     Layout.fillWidth: true
+                    Layout.leftMargin: 12
+                    Layout.rightMargin: 12
+                    spacing: 3
                     Label {
                         Layout.fillWidth: true
                         text: resultRow.modelData.record.AJ || resultRow.modelData.barcode
@@ -327,20 +431,33 @@ ApplicationWindow {
                         text: qsTr("Barcode on record in Koha: %1").arg(resultRow.modelData.record.AB || "")
                     }
                 }
-                ComboBox {
-                    objectName: visible ? "matchingTemplate" : ""
-                    Layout.preferredWidth: Math.min(250, resultRow.width * 0.42)
-                    visible: resultList.showDetails && !!resultRow.modelData.record.AB
-                    enabled: resultRow.options.length > 0
-                    model: resultRow.options
-                    textRole: "name"
-                    valueRole: "id"
-                    currentIndex: resultRow.options.findIndex(entry => entry.id === win.selected[resultRow.modelData.barcode])
-                    displayText: currentIndex >= 0 ? currentText : count ? qsTr("Select template") : qsTr("No matching templates")
-                    Accessible.name: qsTr("Template for %1").arg(resultRow.modelData.record.AJ || resultRow.modelData.barcode)
-                    onActivated: win.selectTemplate(resultRow.modelData.barcode, currentValue)
+                GridDivider { visible: resultList.showDetails }
+                Item {
+                    visible: resultList.showDetails
+                    Layout.preferredWidth: resultList.templateWidth
+                    Layout.fillHeight: true
+                    ComboBox {
+                        objectName: visible ? "matchingTemplate" : ""
+                        anchors.left: parent.left
+                        anchors.right: parent.right
+                        anchors.verticalCenter: parent.verticalCenter
+                        anchors.leftMargin: 8
+                        anchors.rightMargin: 8
+                        visible: resultList.showDetails && !!resultRow.modelData.record.AB
+                        enabled: resultRow.options.length > 0
+                        model: resultRow.options
+                        textRole: "name"
+                        valueRole: "id"
+                        currentIndex: resultRow.options.findIndex(entry => entry.id === win.selected[resultRow.modelData.barcode])
+                        displayText: currentIndex >= 0 ? currentText : count ? qsTr("Select template") : qsTr("No matching templates")
+                        Accessible.name: qsTr("Template for %1").arg(resultRow.modelData.record.AJ || resultRow.modelData.barcode)
+                        onActivated: win.selectTemplate(resultRow.modelData.barcode, currentValue)
+                    }
                 }
+                GridDivider {}
                 ActionIcon {
+                    Layout.preferredWidth: 72
+                    Layout.fillHeight: true
                     icon.source: "qrc:/trash.svg"
                     icon.color: win.dangerColor
                     Accessible.name: qsTr("Remove barcode %1").arg(resultRow.modelData.barcode)
@@ -374,7 +491,6 @@ ApplicationWindow {
         anchors.centerIn: Overlay.overlay
         modal: true
         closePolicy: Popup.NoAutoClose
-        Material.roundedScale: theme.radius
         background: Panel {}
     }
 
@@ -385,21 +501,34 @@ ApplicationWindow {
         LayoutMirroring.enabled: Qt.application.layoutDirection === Qt.RightToLeft
         LayoutMirroring.childrenInherit: true
 
-        RowLayout {
+        Panel {
             Layout.fillWidth: true
-            Label { text: qsTr("Chiroprinter"); font.pixelSize: 26; font.bold: true }
-            Item { Layout.fillWidth: true }
-            Button { text: qsTr("Scan"); checked: win.mode < 2; onClicked: win.goTo(win.mode === 1 ? 1 : 0) }
-            Button { text: qsTr("Templates"); checked: win.mode === 2; onClicked: win.goTo(2) }
-            Button { text: qsTr("Branches"); checked: win.mode === 3; onClicked: win.goTo(3) }
-            ActionIcon {
-                objectName: "openSettings"
-                icon.source: "qrc:/gear.svg"
-                icon.color: "#ffb86c"
-                Accessible.name: qsTr("Settings")
-                hint: qsTr("Settings")
-                enabled: !win.batchBusy
-                onClicked: settingsEditor.edit()
+            Layout.preferredHeight: 56
+            RowLayout {
+                anchors.fill: parent
+                anchors.leftMargin: 14
+                anchors.rightMargin: 12
+                spacing: 7
+                Image {
+                    Layout.preferredWidth: 32
+                    Layout.preferredHeight: 32
+                    source: "qrc:/chiroprinter.svg"
+                    fillMode: Image.PreserveAspectFit
+                }
+                Label { text: qsTr("Chiroprinter"); font.pixelSize: 24; font.bold: true }
+                Item { Layout.fillWidth: true }
+                NavigationButton { text: qsTr("Scan"); checked: win.mode < 2; onClicked: win.goTo(win.mode === 1 ? 1 : 0) }
+                NavigationButton { text: qsTr("Templates"); checked: win.mode === 2; onClicked: win.goTo(2) }
+                NavigationButton { text: qsTr("Branches"); checked: win.mode === 3; onClicked: win.goTo(3) }
+                ActionIcon {
+                    objectName: "openSettings"
+                    icon.source: "qrc:/gear.svg"
+                    icon.color: win.selectionColor
+                    Accessible.name: qsTr("Settings")
+                    hint: qsTr("Settings")
+                    enabled: !win.batchBusy
+                    onClicked: settingsEditor.edit()
+                }
             }
         }
 
@@ -508,14 +637,14 @@ ApplicationWindow {
                                                 barcode.forceActiveFocus()
                                             }
                                         }
-                                        Button {
+                                        PrimaryButton {
                                             objectName: "submitBatch"
                                             text: qsTr("Submit to Koha")
                                             enabled: !win.batchBusy && (win.queued.length > 0 || barcode.text.trim().length > 0)
                                             onClicked: win.submit()
                                         }
                                         Item { Layout.fillWidth: true }
-                                        Button {
+                                        PrimaryButton {
                                             objectName: "reviewAutoBatch"
                                             text: qsTr("Review labels")
                                             visible: win.autoQuery
@@ -549,7 +678,7 @@ ApplicationWindow {
                                     Layout.fillWidth: true
                                     Button { text: qsTr("Back to barcodes"); enabled: !win.batchBusy; onClicked: { win.stage = 0; barcode.forceActiveFocus() } }
                                     Item { Layout.fillWidth: true }
-                                    Button {
+                                    PrimaryButton {
                                         objectName: "reviewBatch"
                                         text: qsTr("Review labels")
                                         enabled: win.canReview
@@ -676,7 +805,7 @@ ApplicationWindow {
                         Button { text: win.autoQuery ? qsTr("Back to scan") : qsTr("Back to templates"); onClicked: win.goTo(0) }
                         Button { text: qsTr("New batch"); onClicked: newBatchDialog.open() }
                         Item { Layout.fillWidth: true }
-                        Button { text: qsTr("Print batch"); onClicked: confirmation.printLabels() }
+                        PrimaryButton { text: qsTr("Print batch"); onClicked: confirmation.printLabels() }
                     }
                 }
             }
@@ -691,7 +820,7 @@ ApplicationWindow {
                             Layout.fillWidth: true
                             Label { text: qsTr("Templates"); font.pixelSize: 22; font.bold: true }
                             Item { Layout.fillWidth: true }
-                            Button { objectName: "newTemplate"; text: qsTr("New template"); enabled: !!win.branchId; onClicked: editor.edit(backend.newTemplate()) }
+                            PrimaryButton { objectName: "newTemplate"; text: qsTr("New template"); enabled: !!win.branchId; onClicked: editor.edit(backend.newTemplate()) }
                         }
                         Caption {
                             visible: win.templates.length === 0
@@ -699,46 +828,83 @@ ApplicationWindow {
                             text: win.branchId ? qsTr("Create a template for this branch.") : qsTr("Add a branch before creating templates.")
                         }
                         ListView {
+                            id: templateGrid
                             Layout.fillWidth: true
                             Layout.fillHeight: true
+                            readonly property real ruleWidth: Math.min(340, (width - 12) * 0.40)
                             clip: true
                             model: win.templates
-                            delegate: RowLayout {
+                            header: GridHeader {
+                                width: templateGrid.width - 12
+                                leading: qsTr("Template")
+                                middle: qsTr("Matching rule")
+                                middleWidth: templateGrid.ruleWidth
+                                actionWidth: 144
+                                visible: templateGrid.count > 0
+                                height: visible ? implicitHeight : 0
+                            }
+                            delegate: GridRow {
                                 id: templateRow
                                 required property var modelData
+                                required property int index
                                 width: ListView.view.width - 12
-                                ColumnLayout {
-                                    Layout.fillWidth: true
-                                    Label { text: templateRow.modelData.name; font.bold: true }
-                                    Caption {
+                                height: 54
+                                alternate: index % 2 !== 0
+                                RowLayout {
+                                    anchors.fill: parent
+                                    spacing: 0
+                                    Label {
                                         Layout.fillWidth: true
-                                        text: templateRow.modelData.matchCode ? qsTr("%1 matches %2").arg(win.fieldName(templateRow.modelData.matchCode)).arg(templateRow.modelData.matchValue)
-                                                                               : qsTr("Available for all items")
+                                        Layout.leftMargin: 12
+                                        Layout.rightMargin: 12
+                                        text: templateRow.modelData.name
+                                        elide: Text.ElideRight
+                                        font.bold: true
                                     }
-                                }
-                                ActionIcon {
-                                    objectName: "editTemplateIcon"
-                                    icon.source: "qrc:/pencil.svg"
-                                    icon.color: win.editColor
-                                    Accessible.name: qsTr("Edit template %1").arg(templateRow.modelData.name)
-                                    hint: qsTr("Edit template")
-                                    onClicked: editor.edit(templateRow.modelData)
-                                }
-                                ActionIcon {
-                                    objectName: "cloneTemplateIcon"
-                                    icon.source: "qrc:/copy.svg"
-                                    icon.color: win.copyColor
-                                    Accessible.name: qsTr("Clone template %1").arg(templateRow.modelData.name)
-                                    hint: qsTr("Clone template")
-                                    onClicked: { cloneDialog.label = templateRow.modelData; cloneDialog.open() }
-                                }
-                                ActionIcon {
-                                    objectName: "deleteTemplateIcon"
-                                    icon.source: "qrc:/trash.svg"
-                                    icon.color: win.dangerColor
-                                    Accessible.name: qsTr("Delete template %1").arg(templateRow.modelData.name)
-                                    hint: qsTr("Delete template")
-                                    onClicked: { deleteDialog.label = templateRow.modelData; deleteDialog.open() }
+                                    GridDivider {}
+                                    Label {
+                                        Layout.preferredWidth: templateGrid.ruleWidth - 24
+                                        Layout.leftMargin: 12
+                                        Layout.rightMargin: 12
+                                        color: win.secondaryColor
+                                        elide: Text.ElideRight
+                                        text: templateRow.modelData.matchCode
+                                            ? qsTr("%1 matches %2").arg(win.fieldName(templateRow.modelData.matchCode)).arg(templateRow.modelData.matchValue)
+                                            : qsTr("Available for all items")
+                                    }
+                                    GridDivider {}
+                                    ActionIcon {
+                                        objectName: "editTemplateIcon"
+                                        Layout.preferredWidth: 48
+                                        Layout.fillHeight: true
+                                        icon.source: "qrc:/pencil.svg"
+                                        icon.color: win.editColor
+                                        Accessible.name: qsTr("Edit template %1").arg(templateRow.modelData.name)
+                                        hint: qsTr("Edit template")
+                                        onClicked: editor.edit(templateRow.modelData)
+                                    }
+                                    GridDivider {}
+                                    ActionIcon {
+                                        objectName: "cloneTemplateIcon"
+                                        Layout.preferredWidth: 47
+                                        Layout.fillHeight: true
+                                        icon.source: "qrc:/copy.svg"
+                                        icon.color: win.copyColor
+                                        Accessible.name: qsTr("Clone template %1").arg(templateRow.modelData.name)
+                                        hint: qsTr("Clone template")
+                                        onClicked: { cloneDialog.label = templateRow.modelData; cloneDialog.open() }
+                                    }
+                                    GridDivider {}
+                                    ActionIcon {
+                                        objectName: "deleteTemplateIcon"
+                                        Layout.preferredWidth: 47
+                                        Layout.fillHeight: true
+                                        icon.source: "qrc:/trash.svg"
+                                        icon.color: win.dangerColor
+                                        Accessible.name: qsTr("Delete template %1").arg(templateRow.modelData.name)
+                                        hint: qsTr("Delete template")
+                                        onClicked: { deleteDialog.label = templateRow.modelData; deleteDialog.open() }
+                                    }
                                 }
                             }
                             ScrollBar.vertical: ScrollBar {}
@@ -757,23 +923,27 @@ ApplicationWindow {
                             Layout.fillWidth: true
                             Label { text: qsTr("Branches"); font.pixelSize: 22; font.bold: true }
                             Item { Layout.fillWidth: true }
-                            Button { text: qsTr("Add branch"); onClicked: branchEditor.edit({}) }
+                            PrimaryButton { text: qsTr("Add branch"); onClicked: branchEditor.edit({}) }
                         }
                         Caption { Layout.fillWidth: true; text: qsTr("Each branch has its own templates. All branches use the shared Koha connection.") }
-                        BranchTableRow {
-                            Layout.fillWidth: true
-                            Layout.rightMargin: 12
-                            heading: true
-                            branchName: qsTr("Branch")
-                        }
                         ListView {
+                            id: branchGrid
                             Layout.fillWidth: true
                             Layout.fillHeight: true
                             clip: true
                             model: backend.branches
+                            header: GridHeader {
+                                width: branchGrid.width - 12
+                                leading: qsTr("Branch")
+                                actionWidth: 112
+                                visible: branchGrid.count > 0
+                                height: visible ? implicitHeight : 0
+                            }
                             delegate: BranchTableRow {
                                 required property var modelData
+                                required property int index
                                 width: ListView.view.width - 12
+                                alternate: index % 2 !== 0
                                 branchName: modelData.name
                                 onRename: branchEditor.edit(modelData)
                                 onRemove: {
@@ -877,7 +1047,7 @@ ApplicationWindow {
         id: settingsEditor
         objectName: "settingsEditor"
         title: qsTr("Settings")
-        width: 645
+        width: Math.min(win.width - 36, 730)
         property string resultStatus: ""
         Connections {
             target: backend
@@ -893,18 +1063,28 @@ ApplicationWindow {
             printEditor.load()
             open()
         }
-        contentItem: ColumnLayout {
-            TabBar {
+        contentItem: RowLayout {
+            spacing: 14
+            ListView {
                 id: settingsTabs
                 objectName: "settingsTabs"
-                Layout.fillWidth: true
-                TabButton { text: qsTr("Koha API") }
-                TabButton { text: qsTr("Print settings") }
-                TabButton { text: qsTr("Share configuration") }
-                TabButton { text: qsTr("License") }
+                Layout.preferredWidth: 158
+                Layout.preferredHeight: contentHeight
+                Layout.alignment: Qt.AlignTop
+                model: [qsTr("Koha API"), qsTr("Print settings"), qsTr("Share configuration"), qsTr("License"), qsTr("Appearance")]
+                delegate: NavigationButton {
+                    required property int index
+                    required property string modelData
+                    width: ListView.view.width
+                    text: modelData
+                    checked: settingsTabs.currentIndex === index
+                    onClicked: settingsTabs.currentIndex = index
+                }
             }
+            GridDivider {}
             StackLayout {
                 Layout.fillWidth: true
+                Layout.fillHeight: true
                 currentIndex: settingsTabs.currentIndex
                 ColumnLayout {
                     id: apiEditor
@@ -1072,6 +1252,47 @@ ApplicationWindow {
                             Accessible.name: qsTr("GPLv3 license text")
                         }
                     }
+                    Button {
+                        Layout.alignment: Qt.AlignRight
+                        text: qsTr("Close")
+                        onClicked: settingsEditor.close()
+                    }
+                }
+                ColumnLayout {
+                    Layout.fillWidth: true
+                    RowLayout {
+                        Layout.fillWidth: true
+                        Label { text: qsTr("Theme") }
+                        ComboBox {
+                            id: themePicker
+                            objectName: "appearanceTheme"
+                            Layout.fillWidth: true
+                            model: backend.themes
+                            textRole: "name"
+                            valueRole: "id"
+                            currentIndex: backend.themes.findIndex(entry => entry.id === backend.themeId)
+                            Accessible.name: qsTr("Theme")
+                            onActivated: if (!backend.saveTheme(currentValue))
+                                currentIndex = indexOfValue(backend.themeId)
+                        }
+                    }
+                    Row {
+                        spacing: 7
+                        Repeater {
+                            model: [win.backgroundColor, win.surfaceColor, win.tableHeaderColor, win.selectionColor,
+                                    win.editColor, win.copyColor, win.dangerColor]
+                            delegate: Rectangle {
+                                required property color modelData
+                                width: 23
+                                height: 23
+                                radius: 3
+                                color: modelData
+                                border.color: win.gridColor
+                            }
+                        }
+                    }
+                    Caption { Layout.fillWidth: true; text: settingsEditor.resultStatus; visible: text.length > 0 }
+                    Item { Layout.fillHeight: true }
                     Button {
                         Layout.alignment: Qt.AlignRight
                         text: qsTr("Close")

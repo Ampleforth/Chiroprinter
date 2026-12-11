@@ -1,4 +1,5 @@
 #include "backend.h"
+#include "appearance.h"
 #include "siplookup.h"
 #include "credentials.h"
 #include "kohaapi.h"
@@ -163,6 +164,13 @@ Backend::Backend(const QString &storagePath, QObject *parent, CredentialStore *c
             const auto settings = config.toVariant().toMap();
             m_branches = settings.value("branches").toList();
             m_sipSettings = settings.value("sip").toMap();
+            const auto appearance = settings.value("theme").toString();
+            for (const auto &theme : appThemes()) {
+                if (theme.toMap().value("id").toString() == appearance) {
+                    m_themeId = appearance;
+                    break;
+                }
+            }
             const auto printing = settings.value("printing").toMap();
             for (auto it = printing.cbegin(); it != printing.cend(); ++it)
                 m_printSettings.insert(it.key(), it.value());
@@ -214,11 +222,11 @@ void Backend::report(const QString &message) {
     emit statusChanged();
 }
 
-bool Backend::commit(const QVariantList &branches, const QVariantMap &sipSettings, const QVariantMap &printSettings) {
+bool Backend::commit(const QVariantList &branches, const QVariantMap &sipSettings, const QVariantMap &printSettings, const QString &themeId) {
     QDir dir = QFileInfo(m_storagePath).absoluteDir();
     QSaveFile file(m_storagePath);
     file.setDirectWriteFallback(false);
-    const auto data = QJsonDocument::fromVariant(QVariantMap{{"branches", branches}, {"sip", sipSettings}, {"printing", printSettings}}).toJson();
+    const auto data = QJsonDocument::fromVariant(QVariantMap{{"branches", branches}, {"sip", sipSettings}, {"printing", printSettings}, {"theme", themeId}}).toJson();
     if (!dir.mkpath(".") || !file.open(QIODevice::WriteOnly) || file.write(data) != data.size() || !file.commit()) {
         report(tr("Could not save settings: %1").arg(file.errorString()));
         return false;
@@ -226,16 +234,32 @@ bool Backend::commit(const QVariantList &branches, const QVariantMap &sipSetting
     const bool changedBranches = m_branches != branches;
     const bool changedSip = m_sipSettings != sipSettings;
     const bool changedPrint = m_printSettings != printSettings;
+    const bool changedTheme = m_themeId != themeId;
     m_branches = branches;
     m_sipSettings = sipSettings;
     m_printSettings = printSettings;
+    m_themeId = themeId;
     if (changedBranches)
         emit branchesChanged();
     if (changedSip)
         emit sipSettingsChanged();
     if (changedPrint)
         emit printSettingsChanged();
+    if (changedTheme)
+        emit themeChanged();
     return true;
+}
+
+QVariantList Backend::themes() const {
+    return appThemes();
+}
+
+bool Backend::saveTheme(const QString &themeId) {
+    for (const auto &theme : appThemes()) {
+        if (theme.toMap().value("id").toString() == themeId)
+            return m_themeId == themeId || commit(m_branches, m_sipSettings, m_printSettings, themeId);
+    }
+    return false;
 }
 
 bool Backend::busy() const {
@@ -257,7 +281,7 @@ bool Backend::savePrintSettings(double widthInches, double heightInches, const Q
         report(tr("The selected printer is unavailable. Choose another printer or the system default."));
         return false;
     }
-    if (!commit(m_branches, m_sipSettings, {{"widthInches", widthInches}, {"heightInches", heightInches}, {"printer", printer}, {"unit", unit}}))
+    if (!commit(m_branches, m_sipSettings, {{"widthInches", widthInches}, {"heightInches", heightInches}, {"printer", printer}, {"unit", unit}}, m_themeId))
         return false;
     report(tr("Print settings saved."));
     return true;
@@ -291,7 +315,7 @@ bool Backend::saveApiSettings(const QVariantMap &settings) {
         report(tr("Could not save the API secret. Unlock your system credential store and try again."));
         return false;
     }
-    if (!commit(m_branches, api, m_printSettings))
+    if (!commit(m_branches, api, m_printSettings, m_themeId))
         return false;
     m_api->invalidateToken();
     m_password = previous.value_or(secret);
@@ -319,7 +343,7 @@ bool Backend::saveSipSettings(const QVariantMap &settings) {
         report(tr("Could not save the SIP password. Unlock your system credential store and try again."));
         return false;
     }
-    if (!commit(m_branches, sip, m_printSettings))
+    if (!commit(m_branches, sip, m_printSettings, m_themeId))
         return false;
     m_password = previous.value_or(password);
     m_passwordSet = true;
@@ -443,7 +467,7 @@ bool Backend::importBranchConfig(const QUrl &url) {
         branch.insert("templates", templates);
         branches[index] = branch;
     }
-    if (!commit(branches, m_sipSettings, m_printSettings))
+    if (!commit(branches, m_sipSettings, m_printSettings, m_themeId))
         return false;
     report(tr("Branches and templates imported."));
     return true;
@@ -464,7 +488,7 @@ bool Backend::saveBranch(const QVariantMap &branch) {
         entry.insert("name", name);
         branches[index] = entry;
     }
-    if (!commit(branches, m_sipSettings, m_printSettings))
+    if (!commit(branches, m_sipSettings, m_printSettings, m_themeId))
         return false;
     report(tr("Branch saved."));
     return true;
@@ -476,7 +500,7 @@ bool Backend::removeBranch(const QString &branchId) {
     if (index < 0 || busy())
         return false;
     branches.removeAt(index);
-    if (!commit(branches, m_sipSettings, m_printSettings))
+    if (!commit(branches, m_sipSettings, m_printSettings, m_themeId))
         return false;
     report(tr("Branch deleted."));
     return true;
@@ -547,7 +571,7 @@ bool Backend::saveTemplate(const QString &branchId, const QVariantMap &label) {
     }
     branch.insert("templates", templates);
     branches[branchIndex] = branch;
-    if (!commit(branches, m_sipSettings, m_printSettings))
+    if (!commit(branches, m_sipSettings, m_printSettings, m_themeId))
         return false;
     report(tr("Template saved."));
     return true;
@@ -573,7 +597,7 @@ bool Backend::removeTemplate(const QString &branchId, const QString &id) {
     templates.removeAt(index);
     branch.insert("templates", templates);
     branches[branchIndex] = branch;
-    if (!commit(branches, m_sipSettings, m_printSettings))
+    if (!commit(branches, m_sipSettings, m_printSettings, m_themeId))
         return false;
     report(tr("Template deleted."));
     return true;

@@ -25,7 +25,7 @@ int main(int argc, char *argv[]) {
     app.setDesktopFileName("chiroprinter");
     app.setWindowIcon(QIcon::fromTheme("chiroprinter", QIcon(":/chiroprinter.svg")));
 
-    QQuickStyle::setStyle("Material");
+    QQuickStyle::setStyle("Fusion");
 
     // Installed before anything is translated, and every qsTr() binding is
     // re-evaluated when the Omarchy language changes.

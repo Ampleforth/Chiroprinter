@@ -192,7 +192,7 @@ class SpineLabelTests : public QObject {
     Q_OBJECT
 
 private slots:
-    void initTestCase() { QQuickStyle::setStyle("Material"); }
+    void initTestCase() { QQuickStyle::setStyle("Fusion"); }
 
     void looksUpKohaItem() {
         QTemporaryDir dir;
@@ -396,6 +396,12 @@ private slots:
         QCOMPARE(reopened.newTemplate().value("width").toDouble(), 50.8);
         QCOMPARE(reopened.printSettings().value("heightInches").toDouble(), 1.5);
         QCOMPARE(reopened.printSettings().value("unit").toString(), QString("mm"));
+        QCOMPARE(reopened.themeId(), QString("dracula"));
+        QVERIFY(!reopened.saveTheme("missing"));
+        QVERIFY(reopened.saveTheme("solarized-light"));
+        Backend themed(path);
+        QCOMPARE(themed.themeId(), QString("solarized-light"));
+        QCOMPARE(themed.printSettings().value("unit").toString(), QString("mm"));
     }
 
     void clonesAndFiltersTemplates() {
@@ -739,7 +745,7 @@ private slots:
         auto *help = window->findChild<QObject *>("help");
         QTest::keyClick(window, Qt::Key_F1);
         QTRY_VERIFY(help->property("opened").toBool());
-        // A Material popup animates out: `opened` drops at once, `visible` after.
+        // A popup may animate out: `opened` drops at once, `visible` after.
         QTest::keyClick(window, Qt::Key_Escape);
         QTRY_VERIFY(!help->property("visible").toBool());
 
@@ -759,7 +765,17 @@ private slots:
         QTRY_VERIFY(settings->property("opened").toBool());
         auto *settingsTabs = item(window->contentItem(), "settingsTabs");
         QVERIFY(settingsTabs);
-        QCOMPARE(settingsTabs->property("count").toInt(), 4);
+        QCOMPARE(settingsTabs->property("count").toInt(), 5);
+        QVERIFY(settingsTabs->setProperty("currentIndex", 4));
+        auto *appearanceTheme = item(window->contentItem(), "appearanceTheme");
+        QVERIFY(appearanceTheme);
+        QCOMPARE(appearanceTheme->property("count").toInt(), 7);
+        QVERIFY(appearanceTheme->setProperty("currentIndex", 1));
+        QVERIFY(QMetaObject::invokeMethod(appearanceTheme, "activated", Q_ARG(int, 1)));
+        QTRY_COMPARE(window->color(), QColor("#eff1f5"));
+        QCOMPARE(backend.themeId(), QString("catppuccin-latte"));
+        QVERIFY(backend.saveTheme("dracula"));
+        QTRY_COMPARE(window->color(), QColor("#282a36"));
         QVERIFY(settingsTabs->setProperty("currentIndex", 3));
         auto *licenseText = item(window->contentItem(), "gplLicenseText");
         QVERIFY(licenseText);

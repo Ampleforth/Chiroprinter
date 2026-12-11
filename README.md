@@ -25,7 +25,7 @@ A token error mentioning an unimplemented grant means the server needs OAuth2 cl
 
 ## Create templates
 
-In **Templates**, add a label for the selected branch. Use fixed text for prefixes, or choose an item or MARC field. Each line has its own font, size, weight, capitalization, and optional prefix or suffix. Include any spaces you want between the text and the field value. **Trim** can keep the first or last N characters or the text before or after a numbered occurrence of a delimiter. You can also use the last occurrence. The field stays intact if the requested occurrence is absent. Trimming runs before optional text and word splitting. **Split words** puts each whitespace-separated part on its own line. Dracula colors link rows to their text in the builder's preview. The review and print output use black text.
+In **Templates**, choose a branch and add a label. The grid shows each template, its matching rule, and its actions. Use fixed text for prefixes, or choose an item or MARC field. Each line has its own font, size, weight, capitalization, and optional prefix or suffix. Include any spaces you want between the text and the field value. **Trim** can keep the first or last N characters or the text before or after a numbered occurrence of a delimiter. You can also use the last occurrence. The field stays intact if the requested occurrence is absent. Trimming runs before optional text and word splitting. **Split words** puts each whitespace-separated part on its own line. Dracula colors link rows to their text in the builder's preview. The review and print output use black text.
 
 - Built-in fields cover the item call number, barcode, title, shelving location, collection, item type, copy and serial issue, author and subject names and cutters, first word of title, series and volume, publication year, and Accelerated Reader level and points from MARC 526. Fields need corresponding data on the Koha record.
 - Use **Custom Koha field** for additional keys such as `ITEM.inventory_number`, `MARC.521.a`, or a SIP field code. The app uses the first nonempty occurrence of a custom MARC subfield. Accelerated Reader specifically uses a 526 marked Accelerated Reader or AR.
@@ -36,13 +36,17 @@ In **Templates**, add a label for the selected branch. Use fixed text for prefix
 
 In the **Settings** gear, select **Print settings**. Choose **Inches** or **Millimeters** for label dimensions in settings, templates, and review. Switching units preserves the physical sizes. The default stock is 1.25 inches wide and 1 inch tall. Changing these dimensions provides the starting size for new templates. Edit existing templates individually to resize them. Set **Preferred printer** to open the system print dialog with that printer selected, or choose **System default**.
 
+## Choose a theme
+
+Open the **Settings** gear and select **Appearance**. Dracula is the default. The picker also includes Catppuccin Latte, Frappé, Macchiato, and Mocha, plus Nord and Solarized Light. Choose Latte or Solarized Light for a light theme. The choice is saved on the current workstation.
+
 ## Share branches and templates
 
 Open the **Settings** gear, select **Share configuration**, and choose **Export…**, and check the branches to include. All branches start selected. Choose **Export selected…** to save a JSON file. On another workstation, open the same tab and choose **Import…**. Branches merge by name without regard to case. Identical templates are skipped, and a different template with the same name is added as an imported copy. The file contains branch names and templates, including per-template dimensions, without connection details, credentials, or global print settings.
 
 ## Review and print
 
-1. Set the scanner to act as a keyboard and send Enter after each barcode. When the queue is ready, select **Submit to Koha**. The app shows each item’s title and Home Library. Enable **Auto-Query** to look up each barcode as you add it and choose templates directly on the Scan screen. When Koha normalizes a scanned barcode, the app shows the barcode on the matching Koha record as well.
+1. Set the scanner to act as a keyboard and send Enter after each barcode. When the queue is ready, select **Submit to Koha**. The scan grid shows each item’s title and Home Library alongside its template and actions. Enable **Auto-Query** to look up each barcode as you add it and choose templates directly on the Scan screen. When Koha normalizes a scanned barcode, the app shows the barcode on the matching Koha record as well.
 2. Choose a matching template from each item’s dropdown. Each dropdown uses the item’s Home Library and any template field rules. If a lookup fails or an item has no matching templates, correct the SIP settings or branch templates and retry, or remove that item from the batch.
 3. Select **Review labels**. Check each preview and make any final edits. These edits apply to this batch. If Koha omits a field, you can fill it in during review.
 4. Select **Print batch** to send all reviewed labels in scan order as one print job. Use **New batch** to clear the queue and start again.

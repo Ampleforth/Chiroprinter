@@ -9,6 +9,8 @@ class KohaApi;
 
 class Backend : public QObject {
     Q_OBJECT
+    Q_PROPERTY(QString themeId READ themeId NOTIFY themeChanged)
+    Q_PROPERTY(QVariantList themes READ themes CONSTANT)
     Q_PROPERTY(QVariantMap printSettings READ printSettings NOTIFY printSettingsChanged)
     Q_PROPERTY(QVariantMap sipSettings READ sipSettings NOTIFY sipSettingsChanged)
     Q_PROPERTY(QVariantList branches READ branches NOTIFY branchesChanged)
@@ -22,6 +24,8 @@ class Backend : public QObject {
 public:
     explicit Backend(const QString &storagePath = {}, QObject *parent = nullptr, CredentialStore *credentials = nullptr);
 
+    QString themeId() const { return m_themeId; }
+    QVariantList themes() const;
     QVariantMap printSettings() const { return m_printSettings; }
     QVariantMap sipSettings() const { return m_sipSettings; }
     QVariantList branches() const { return m_branches; }
@@ -32,6 +36,7 @@ public:
     QStringList fonts() const;
     QStringList fieldColors() const;
 
+    Q_INVOKABLE bool saveTheme(const QString &themeId);
     Q_INVOKABLE QStringList printerNames() const;
     Q_INVOKABLE bool savePrintSettings(double widthInches, double heightInches, const QString &printer, const QString &unit = QStringLiteral("in"));
     Q_INVOKABLE bool saveApiSettings(const QVariantMap &settings);
@@ -55,12 +60,13 @@ signals:
     void branchesChanged();
     void sipSettingsChanged();
     void printSettingsChanged();
+    void themeChanged();
     void lookupChanged();
     void lookupFinished(const QVariantMap &item, const QString &error);
     void statusChanged();
 
 private:
-    bool commit(const QVariantList &branches, const QVariantMap &sipSettings, const QVariantMap &printSettings);
+    bool commit(const QVariantList &branches, const QVariantMap &sipSettings, const QVariantMap &printSettings, const QString &themeId);
     void report(const QString &message);
     QString validateTemplate(const QVariantMap &label) const;
     void completeLookup(const QVariantMap &item, const QString &message);
@@ -69,6 +75,7 @@ private:
     QVariantList m_branches;
     QVariantMap m_item;
     QVariantMap m_sipSettings;
+    QString m_themeId = "dracula";
     QVariantMap m_printSettings{{"widthInches", 1.25}, {"heightInches", 1.0}, {"printer", ""}, {"unit", "in"}};
     QString m_password;
     bool m_passwordSet = false;
