@@ -116,13 +116,17 @@ void requestStock(PRINTDLGEXW &dialog, const QSizeF &stock, const QPointF &dotsP
 }
 }
 
-bool WindowsPrint::drawLabelMarks(HDC device, const QList<QRectF> &marks, const QPointF &dotsPerMm, const QPoint &origin) {
+bool WindowsPrint::drawLabelMarks(HDC device, const QList<QRectF> &marks, const QPointF &dotsPerMm,
+                                double topInsetMm, int hardwareTopDots) {
+    // The device origin already includes its unprintable top margin. Count that space
+    // toward the layout inset, while keeping the horizontal position relative to the DC.
+    const int topCorrection = qBound(0, hardwareTopDots, qRound(topInsetMm * dotsPerMm.y()));
     const auto brush = reinterpret_cast<HBRUSH>(GetStockObject(BLACK_BRUSH));
     for (const auto &mark : marks) {
-        const RECT bounds{origin.x() + qRound(mark.left() * dotsPerMm.x()),
-                          origin.y() + qRound(mark.top() * dotsPerMm.y()),
-                          origin.x() + qRound(mark.right() * dotsPerMm.x()),
-                          origin.y() + qRound(mark.bottom() * dotsPerMm.y())};
+        const RECT bounds{qRound(mark.left() * dotsPerMm.x()),
+                          qRound(mark.top() * dotsPerMm.y()) - topCorrection,
+                          qRound(mark.right() * dotsPerMm.x()),
+                          qRound(mark.bottom() * dotsPerMm.y()) - topCorrection};
         if (bounds.right > bounds.left && bounds.bottom > bounds.top && !FillRect(device, &bounds, brush))
             return false;
     }
@@ -130,7 +134,7 @@ bool WindowsPrint::drawLabelMarks(HDC device, const QList<QRectF> &marks, const 
 }
 
 WindowsPrint::Result WindowsPrint::printLabels(const QString &printer, const QString &title, const QSizeF &stock,
-                                             double appTopInsetMm, const QList<QList<QRectF>> &pages) {
+                                             double topInsetMm, const QList<QList<QRectF>> &pages) {
     PrintDialog dialog;
     auto &selection = dialog.data;
     selection.lStructSize = sizeof(selection);
@@ -161,9 +165,7 @@ WindowsPrint::Result WindowsPrint::printLabels(const QString &printer, const QSt
     if (!SetMapMode(selection.hDC, MM_TEXT))
         return {Status::StartError};
 
-    // The dialog's device origin is the printable corner. Keep the label's 1/8-inch
-    // left inset in its marks and compensate only for the optional top margin.
-    const QPoint origin(0, -qBound(0, GetDeviceCaps(selection.hDC, PHYSICALOFFSETY), qRound(appTopInsetMm * dotsPerMm.y())));
+    const int hardwareTopDots = GetDeviceCaps(selection.hDC, PHYSICALOFFSETY);
     const auto docName = title.toStdWString();
     DOCINFOW job{};
     job.cbSize = sizeof(job);
@@ -177,7 +179,8 @@ WindowsPrint::Result WindowsPrint::printLabels(const QString &printer, const QSt
             AbortDoc(selection.hDC);
             return {Status::PageError, i + 1};
         }
-        if (!drawLabelMarks(selection.hDC, pages.at(i), dotsPerMm, origin) || EndPage(selection.hDC) <= 0) {
+        if (!drawLabelMarks(selection.hDC, pages.at(i), dotsPerMm, topInsetMm, hardwareTopDots)
+            || EndPage(selection.hDC) <= 0) {
             AbortDoc(selection.hDC);
             return {Status::PrintError};
         }

@@ -17,7 +17,8 @@ struct Result {
 };
 
 Result printLabels(const QString &printer, const QString &title, const QSizeF &stock,
-                   double appTopInsetMm, const QList<QList<QRectF>> &pages);
-bool drawLabelMarks(HDC device, const QList<QRectF> &marks, const QPointF &dotsPerMm, const QPoint &origin);
+                   double topInsetMm, const QList<QList<QRectF>> &pages);
+bool drawLabelMarks(HDC device, const QList<QRectF> &marks, const QPointF &dotsPerMm,
+                    double topInsetMm, int hardwareTopDots);
 }
 #endif

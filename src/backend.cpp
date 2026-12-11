@@ -1151,8 +1151,8 @@ bool Backend::printBatch(const QVariantList &jobs) {
         return false;
     }
 #ifdef Q_OS_WIN
-    const auto result = WindowsPrint::printLabels(preferred, tr("Spine labels"), stock,
-                                                  usePrinterMargins ? 0 : labelTopInsetMm, pages);
+    const double topInsetMm = labelFeedOffsetMm + (usePrinterMargins ? 0 : labelTopInsetMm);
+    const auto result = WindowsPrint::printLabels(preferred, tr("Spine labels"), stock, topInsetMm, pages);
     switch (result.status) {
     case WindowsPrint::Status::Cancelled:
         return false;
