@@ -993,6 +993,8 @@ ApplicationWindow {
                                                     id: ruleCell
                                                     objectName: "templateRuleCell"
                                                     Layout.preferredWidth: templateGrid.ruleWidth - 24
+                                                    Layout.minimumWidth: Layout.preferredWidth
+                                                    Layout.maximumWidth: Layout.preferredWidth
                                                     Layout.leftMargin: 12
                                                     Layout.rightMargin: 12
                                                     color: win.secondaryColor

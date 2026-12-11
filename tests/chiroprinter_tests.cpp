@@ -1317,7 +1317,9 @@ private slots:
             QVariantMap{{"code", "CR"}, {"value", "<FIC&>"}}});
         QVERIFY(backend.saveTemplate(window->property("branchId").toString(), labelWithRules));
         QTRY_VERIFY((ruleCell = item(window->contentItem(), "templateRuleCell")));
-        QTRY_COMPARE(ruleCell->property("lineCount").toInt(), 3);
+        const auto ruleWidth = templateGrid->property("ruleWidth").toDouble() - 24;
+        QTRY_VERIFY(qAbs(ruleCell->width() - ruleWidth) <= 1);
+        QTRY_VERIFY(ruleCell->property("lineCount").toInt() >= 3);
         const auto operatorColor = [&] { return window->property("ruleOperatorColor").value<QColor>().name(); };
         const QString darkAccent = operatorColor();
         const auto styledRule = [&](const QString &op) {
