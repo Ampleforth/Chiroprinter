@@ -1,5 +1,6 @@
 #include <QDir>
 #include <QApplication>
+#include <cmath>
 #include <QJSValue>
 #include <QPrintDialog>
 #include <QPrinter>
@@ -194,6 +195,29 @@ class SpineLabelTests : public QObject {
 private slots:
     void initTestCase() { QQuickStyle::setStyle("Fusion"); }
 
+    void themeColorsHaveContrast() {
+        QTemporaryDir dir;
+        Backend backend(dir.filePath("settings.json"));
+        const auto lightness = [](const QColor &color) {
+            const auto linear = [](double c) { return c <= 0.04045 ? c / 12.92 : std::pow((c + 0.055) / 1.055, 2.4); };
+            return 0.2126 * linear(color.redF()) + 0.7152 * linear(color.greenF()) + 0.0722 * linear(color.blueF());
+        };
+        const auto ratio = [&](const QColor &a, const QColor &b) {
+            const auto x = lightness(a), y = lightness(b);
+            return (qMax(x, y) + 0.05) / (qMin(x, y) + 0.05);
+        };
+        for (const auto &value : backend.themes()) {
+            const auto theme = value.toMap();
+            const auto color = [&](const char *key) { return theme.value(key).value<QColor>(); };
+            for (const auto *surface : {"background", "surface", "header", "grid"}) {
+                for (const auto *ink : {"text", "secondary", "accent", "edit", "copy", "remove"})
+                    QVERIFY2(ratio(color(ink), color(surface)) >= 4.5, ink);
+                QVERIFY(ratio(color("outline"), color(surface)) >= 3.0);
+            }
+            QVERIFY(ratio(color("highlightText"), color("accent")) >= 4.5);
+        }
+    }
+
     void looksUpKohaItem() {
         QTemporaryDir dir;
         QTcpServer server;
@@ -279,6 +303,8 @@ private slots:
         QTRY_VERIFY(!backend.busy());
         const auto item = backend.item();
         QCOMPARE(item.value("LOCATION").toString(), QString("NONFICTION"));
+        QCOMPARE(item.value("TYPE").toString(), QString("BK"));
+        QCOMPARE(item.value("AUTHOR").toString(), QString("Adams, Beatrice"));
         QCOMPARE(item.value("AUTHOR.cutter").toString(), QString("ADA"));
         QCOMPARE(item.value("AUTHOR.initial").toString(), QString("B"));
         QCOMPARE(item.value("TITLE.first").toString(), QString("The"));

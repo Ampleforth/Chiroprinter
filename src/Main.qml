@@ -34,8 +34,8 @@ ApplicationWindow {
     palette.text: foregroundColor
     palette.placeholderText: secondaryColor
     palette.highlight: selectionColor
-    palette.highlightedText: colors.light ? "#ffffff" : surfaceColor
-    palette.mid: gridColor
+    palette.highlightedText: colors.highlightText
+    palette.mid: colors.outline
     palette.toolTipBase: tableHeaderColor
     palette.toolTipText: foregroundColor
     Overlay.modal: Rectangle { color: "#a014151c" }
@@ -420,8 +420,34 @@ ApplicationWindow {
                         Layout.fillWidth: true
                         visible: resultList.showDetails
                         text: resultRow.modelData.error || (resultRow.modelData.done
-                            ? qsTr("Barcode %1  ·  Home Library %2").arg(resultRow.modelData.barcode).arg(resultRow.modelData.record.AQ || "—")
+                            ? qsTr("Barcode %1").arg(resultRow.modelData.barcode)
                             : qsTr("Waiting for lookup…"))
+                    }
+                    Caption {
+                        Layout.fillWidth: true
+                        visible: resultList.showDetails && !!resultRow.modelData.record.AUTHOR
+                        text: qsTr("Author: %1").arg(resultRow.modelData.record.AUTHOR || "")
+                    }
+                    Flow {
+                        Layout.fillWidth: true
+                        Layout.preferredHeight: implicitHeight
+                        visible: resultList.showDetails && !!resultRow.modelData.record.AB
+                        spacing: 8
+                        Label {
+                            objectName: "resultHomeLibrary"
+                            text: qsTr("Home Library: %1").arg(resultRow.modelData.record.AQ || "—")
+                            color: win.selectionColor
+                        }
+                        Label {
+                            objectName: "resultItemType"
+                            text: qsTr("Item Type: %1").arg(resultRow.modelData.record.TYPE || "—")
+                            color: win.editColor
+                        }
+                        Label {
+                            objectName: "resultShelvingLocation"
+                            text: qsTr("Shelving Location: %1").arg(resultRow.modelData.record.LOCATION || "—")
+                            color: win.copyColor
+                        }
                     }
                     Caption {
                         Layout.fillWidth: true
@@ -1458,7 +1484,7 @@ ApplicationWindow {
         radius: 2
         color: "transparent"
         border.width: focused ? 2 : 1
-        border.color: focused ? win.selectionColor : Qt.tint(win.gridColor, Qt.alpha(win.foregroundColor, 0.58))
+        border.color: focused ? win.selectionColor : win.colors.outline
     }
 
     component TemplateTextField: TextField {

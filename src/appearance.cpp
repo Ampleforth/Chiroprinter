@@ -1,14 +1,50 @@
 #include "appearance.h"
+#include <QColor>
+#include <cmath>
 
 namespace {
+
+double luminance(const QColor &color) {
+    const auto linear = [](double c) { return c <= 0.04045 ? c / 12.92 : std::pow((c + 0.055) / 1.055, 2.4); };
+    return 0.2126 * linear(color.redF()) + 0.7152 * linear(color.greenF()) + 0.0722 * linear(color.blueF());
+}
+
+double contrast(const QColor &a, const QColor &b) {
+    const auto x = luminance(a), y = luminance(b);
+    return (qMax(x, y) + 0.05) / (qMin(x, y) + 0.05);
+}
+
+QColor readable(QColor color, const QList<QColor> &surfaces, bool light, double minimum) {
+    const auto original = color;
+    const double target = light ? 0.0 : 1.0;
+    for (int i = 0; i <= 100; ++i) {
+        bool passes = true;
+        for (const auto &surface : surfaces)
+            passes = passes && contrast(color, surface) >= minimum;
+        if (passes)
+            return color;
+        const double mix = (i + 1) / 100.0;
+        if (i < 100)
+            color = QColor::fromRgbF(original.redF() * (1 - mix) + target * mix,
+                                    original.greenF() * (1 - mix) + target * mix,
+                                    original.blueF() * (1 - mix) + target * mix);
+    }
+    return color;
+}
 
 QVariantMap theme(const QString &id, const QString &name, bool light,
                   const QString &background, const QString &surface, const QString &header,
                   const QString &grid, const QString &text, const QString &secondary,
                   const QString &accent, const QString &edit, const QString &copy, const QString &remove) {
+    const QList<QColor> surfaces{QColor(background), QColor(surface), QColor(header), QColor(grid)};
+    const auto textColor = [&](const QString &value) { return readable(QColor(value), surfaces, light, 4.5); };
+    const QColor selected = textColor(accent);
+    const auto selectionText = contrast(Qt::black, selected) >= contrast(Qt::white, selected) ? Qt::black : Qt::white;
     return {{"id", id}, {"name", name}, {"light", light}, {"background", background}, {"surface", surface},
-            {"header", header}, {"grid", grid}, {"text", text}, {"secondary", secondary}, {"accent", accent},
-            {"edit", edit}, {"copy", copy}, {"remove", remove}};
+            {"header", header}, {"grid", grid}, {"text", textColor(text)}, {"secondary", textColor(secondary)},
+            {"accent", selected}, {"highlightText", QColor(selectionText)},
+            {"outline", readable(QColor(grid), surfaces, light, 3.0)},
+            {"edit", textColor(edit)}, {"copy", textColor(copy)}, {"remove", textColor(remove)}};
 }
 
 }

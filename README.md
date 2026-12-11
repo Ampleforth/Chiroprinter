@@ -48,7 +48,7 @@ Open the **Settings** gear, select **Share configuration**, and choose **Export�
 
 ## Review and print
 
-1. Set the scanner to act as a keyboard and send Enter after each barcode. When the queue is ready, select **Submit to Koha**. The scan grid shows each item’s title and Home Library alongside its template and actions. Enable **Auto-Query** to look up each barcode as you add it and choose templates directly on the Scan screen. When Koha normalizes a scanned barcode, the app shows the barcode on the matching Koha record as well.
+1. Set the scanner to act as a keyboard and send Enter after each barcode. When the queue is ready, select **Submit to Koha**. The scan grid shows the title and author when available. Home Library, Item Type, and Shelving Location have separate text labels and colors alongside the template and actions. Enable **Auto-Query** to look up each barcode as you add it and choose templates directly on the Scan screen. When Koha normalizes a scanned barcode, the app shows the barcode on the matching Koha record as well.
 2. Choose a matching template from each item’s dropdown. Each dropdown uses the item’s Home Library and any template field rules. If a lookup fails or an item has no matching templates, correct the SIP settings or branch templates and retry, or remove that item from the batch.
 3. Select **Review labels**. Check each preview and make any final edits. These edits apply to this batch. If Koha omits a field, you can fill it in during review.
 4. Select **Print batch** to send all reviewed labels in scan order as one print job. Use **New batch** to clear the queue and start again.
