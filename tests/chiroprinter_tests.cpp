@@ -771,11 +771,15 @@ private slots:
         QVERIFY(qAbs(mediaBox.captured(1).toDouble() - 90.0) < 1);
         QVERIFY(qAbs(mediaBox.captured(2).toDouble() - 72.0) < 1);
 
-        simulatedStock = QPageSize(QSizeF(24, 19), QPageSize::Millimeter, "Small label", QPageSize::ExactMatch);
+        simulatedStock = QPageSize(QSizeF(18, 19), QPageSize::Millimeter, "Small label", QPageSize::ExactMatch);
         simulatedMargins = QMarginsF(4, 4, 3, 1);
+        auto shortLine = lines.first().toMap();
+        shortLine.insert("text", "I");
+        shortLine.insert("points", 6);
+        const QVariantMap shortJob{{"label", label}, {"lines", QVariantList{shortLine}}};
         pdfPath = dir.filePath("fits-actual-printable-area.pdf");
         finishDialog.start(25);
-        QVERIFY2(backend.printBatch({job}), qPrintable(backend.status()));
+        QVERIFY2(backend.printBatch({shortJob}), qPrintable(backend.status()));
         QVERIFY(QFileInfo(pdfPath).size() > 0);
 
         auto wideLine = lines.first().toMap();
@@ -785,7 +789,7 @@ private slots:
         const QVariantMap wideJob{{"label", label}, {"lines", wideLines}};
         pdfPath = dir.filePath("clipped.pdf");
         finishDialog.start(25);
-        QVERIFY(!backend.printBatch({job, wideJob}));
+        QVERIFY(!backend.printBatch({shortJob, wideJob}));
         QVERIFY(backend.status().startsWith("Label 2 would be clipped."));
         QVERIFY(backend.status().contains("The printer reports"));
         QVERIFY(!QFile::exists(pdfPath));
