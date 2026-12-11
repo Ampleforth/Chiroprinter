@@ -844,7 +844,9 @@ ApplicationWindow {
                                                         id: editedText
                                                         objectName: lineEditor.modelData.missing ? "reviewMissingText" : "reviewText"
                                                         Layout.fillWidth: true
-                                                        Layout.minimumHeight: 38
+                                                        Layout.minimumHeight: implicitHeight
+                                                        topPadding: 4
+                                                        bottomPadding: 4
                                                         text: lineEditor.modelData.text
                                                         placeholderText: qsTr("Text to print")
                                                         palette.base: win.backgroundColor

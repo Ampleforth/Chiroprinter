@@ -21,7 +21,7 @@ target_compile_definitions(chiroprinter_core PRIVATE CHIROPRINTER_VERSION="${PRO
 target_link_libraries(chiroprinter_core PUBLIC
   Qt6::Core Qt6::Gui Qt6::Widgets Qt6::PrintSupport Qt6::Network Qt6::Qml Qt6::Quick Qt6::QuickControls2)
 if(WIN32)
-  target_link_libraries(chiroprinter_core PUBLIC Advapi32)
+  target_link_libraries(chiroprinter_core PUBLIC Advapi32 Comdlg32 Gdi32 User32 Winspool)
 endif()
 if(MSVC)
   target_compile_options(chiroprinter_core PUBLIC /W4 /utf-8)

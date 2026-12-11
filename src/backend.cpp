@@ -5,6 +5,7 @@
 #include "siplookup.h"
 #include "credentials.h"
 #include "kohaapi.h"
+#include "windowsprint.h"
 
 #include <QBuffer>
 #include <QDir>
@@ -185,7 +186,7 @@ RenderedLabel renderLabel(const QVariantMap &label, const QVariantList &lines, b
     QImage image(qRound(size.width() * pixelsPerMm), qRound(size.height() * pixelsPerMm), QImage::Format_RGB32);
     image.fill(colorFields ? QColor("#282a36") : QColor(Qt::white));
     const int sideInset = usePrinterMargins ? 0 : qCeil(pixelsPerMm * labelSideInsetMm);
-    const int left = sideInset + qRound(pixelsPerMm * labelLeftOffsetMm);
+    const int left = qMax(sideInset, qRound(pixelsPerMm * labelLeftOffsetMm));
     const int top = qRound(pixelsPerMm * labelFeedOffsetMm)
         + (usePrinterMargins ? 0 : qCeil(pixelsPerMm * labelTopInsetMm));
     const int width = image.width() - left - sideInset;
@@ -1149,34 +1150,39 @@ bool Backend::printBatch(const QVariantList &jobs) {
         report(tr("The saved printer is unavailable. Choose another printer in Print settings."));
         return false;
     }
+#ifdef Q_OS_WIN
+    const auto result = WindowsPrint::printLabels(preferred, tr("Spine labels"), stock,
+                                                  usePrinterMargins ? 0 : labelTopInsetMm, pages);
+    switch (result.status) {
+    case WindowsPrint::Status::Cancelled:
+        return false;
+    case WindowsPrint::Status::StartError:
+        report(tr("Could not start the print job."));
+        return false;
+    case WindowsPrint::Status::PageError:
+        report(tr("The print job stopped while preparing label %1. Check the printer queue before retrying.").arg(result.page));
+        return false;
+    case WindowsPrint::Status::PrintError:
+        report(tr("The print job failed. Check the printer queue before retrying."));
+        return false;
+    case WindowsPrint::Status::Printed:
+        break;
+    }
+#else
     QPrinter printer(driver, QPrinter::HighResolution);
     printer.setDocName(tr("Spine labels"));
-#ifndef Q_OS_WIN
     printer.setPageSize(QPageSize(stock, QPageSize::Millimeter, tr("Spine labels"), QPageSize::ExactMatch));
     if (!usePrinterMargins) {
         auto layout = printer.pageLayout();
         layout.setMargins(layout.minimumMargins());
         printer.setPageLayout(layout);
     }
-#endif
-    // Windows roll printers need their driver-provided form and settings in the native dialog.
     QPrintDialog dialog(&printer);
     dialog.setOption(QAbstractPrintDialog::PrintPageRange, false);
     dialog.setOption(QAbstractPrintDialog::PrintCurrentPage, false);
     dialog.setOption(QAbstractPrintDialog::PrintSelection, false);
     if (dialog.exec() != QDialog::Accepted)
         return false;
-#ifdef Q_OS_WIN
-    const auto selectedLayout = printer.pageLayout();
-    const auto selectedStock = selectedLayout.fullRect(QPageLayout::Millimeter).size();
-    constexpr double stockToleranceMm = 0.5;
-    if (selectedStock.width() + stockToleranceMm < stock.width()
-        || selectedStock.height() + stockToleranceMm < stock.height()) {
-        // Request stock on this job after Windows has applied the selected driver's settings.
-        const auto paperSize = selectedLayout.orientation() == QPageLayout::Landscape ? stock.transposed() : stock;
-        printer.setPageSize(QPageSize(paperSize, QPageSize::Millimeter, tr("Spine labels"), QPageSize::ExactMatch));
-    }
-#endif
     QPointF origin;
     if (!usePrinterMargins) {
         // Subtract hardware margins from the app insets to avoid applying both.
@@ -1189,14 +1195,8 @@ bool Backend::printBatch(const QVariantList &jobs) {
         report(tr("Could not start the print job."));
         return false;
     }
-#ifdef Q_OS_WIN
-    // Qt's Windows high-resolution engine paints in device pixels on each axis.
-    const double x = printer.physicalDpiX() / 25.4;
-    const double y = printer.physicalDpiY() / 25.4;
-#else
     const double x = printer.logicalDpiX() / 25.4;
     const double y = printer.logicalDpiY() / 25.4;
-#endif
     const QTransform toDevice(x, 0, 0, y, origin.x() * x, origin.y() * y);
     for (qsizetype i = 0; i < pages.size(); ++i) {
         if (i > 0 && !printer.newPage()) {
@@ -1214,6 +1214,7 @@ bool Backend::printBatch(const QVariantList &jobs) {
         report(tr("The print job failed. Check the printer queue before retrying."));
         return false;
     }
+#endif
     report(tr("Sent %1 label(s) to the printer.").arg(pages.size()));
     return true;
 }

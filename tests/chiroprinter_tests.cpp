@@ -20,6 +20,7 @@
 #include <QQuickStyle>
 #include <QQuickWindow>
 #include <QRegularExpression>
+#include <QScopeGuard>
 #include <QTemporaryDir>
 #include <QtMath>
 #include <QtTest>
@@ -29,6 +30,7 @@
 #include "releaseupdates.h"
 #include "theme.h"
 #include "translator.h"
+#include "windowsprint.h"
 
 namespace {
 
@@ -686,6 +688,34 @@ private slots:
         QCOMPARE(renderWord(emptyList, "The River"), QString("The"));
     }
 
+#ifdef Q_OS_WIN
+    void windowsPrintPlacesMarksAtLabelOffsets() {
+        const auto device = CreateCompatibleDC(nullptr);
+        QVERIFY(device);
+        const auto deleteDevice = qScopeGuard([&] { DeleteDC(device); });
+        const auto bitmap = CreateBitmap(128, 128, 1, 1, nullptr);
+        QVERIFY(bitmap);
+        const auto deleteBitmap = qScopeGuard([&] { DeleteObject(bitmap); });
+        const auto previous = SelectObject(device, bitmap);
+        QVERIFY(previous);
+        const auto deselectBitmap = qScopeGuard([&] { SelectObject(device, previous); });
+        QVERIFY(PatBlt(device, 0, 0, 128, 128, WHITENESS));
+
+        const double dotsPerMm = 203.0 / 25.4;
+        const double left = 25.4 / 8;
+        const double top = 25.4 * 3 / 32;
+        const QList<QRectF> marks{{left, top, 5, 2}, {left, top + 5, 5, 2}};
+        QVERIFY(WindowsPrint::drawLabelMarks(device, marks, {dotsPerMm, dotsPerMm}, {}));
+        const int x = qRound(203.0 / 8);
+        const int y = qRound(203.0 * 3 / 32);
+        QCOMPARE(GetPixel(device, x - 1, y), RGB(255, 255, 255));
+        QCOMPARE(GetPixel(device, x, y - 1), RGB(255, 255, 255));
+        QCOMPARE(GetPixel(device, x, y), RGB(0, 0, 0));
+        QCOMPARE(GetPixel(device, x - 1, y + 40), RGB(255, 255, 255));
+        QCOMPARE(GetPixel(device, x, y + 40), RGB(0, 0, 0));
+    }
+#endif
+
     void resolvesAndPrintsReviewedLabel() {
         QTemporaryDir dir;
         MemoryCredentials credentials;
@@ -727,7 +757,6 @@ private slots:
         const int sideInset = qCeil(image.width() * (25.4 / 8) / label.value("width").toDouble());
         const int topInset = qCeil(image.height() * (25.4 / 16) / shortStock.value("height").toDouble());
         QVERIFY(appOrigin.x() < image.width() && appOrigin.y() < image.height());
-        QCOMPARE(appOrigin - driverOrigin, QPoint(sideInset, topInset));
         int feedOffset = 0;
         int leftOffset = 0;
 #ifdef Q_OS_WIN
@@ -736,6 +765,7 @@ private slots:
         QVERIFY(driverOrigin.y() >= feedOffset);
         QVERIFY(driverOrigin.x() >= leftOffset);
 #endif
+        QCOMPARE(appOrigin - driverOrigin, QPoint(qMax(sideInset, leftOffset) - leftOffset, topInset));
 
         auto wrapped = lines.at(0).toMap();
         wrapped.insert("text", "WWWWWW WWWWWW");
@@ -802,7 +832,7 @@ private slots:
         font.setFamily(monospace.family());
         const auto letterWidth = QFontMetricsF(font, &referenceSize).horizontalAdvance('A');
         auto narrowStock = label;
-        narrowStock.insert("width", (qCeil(letterWidth * 4.2) + sideInset * 2 + leftOffset) / 12.0);
+        narrowStock.insert("width", (qCeil(letterWidth * 4.2) + sideInset + qMax(sideInset, leftOffset)) / 12.0);
         const auto hyphenated = preview(narrowStock, {longWord});
         QVERIFY(hyphenated.value("fits").toBool());
         auto explicitHyphen = longWord;
@@ -1524,6 +1554,15 @@ private slots:
         auto *reviewText = item(window->contentItem(), "reviewText");
         QVERIFY(reviewText);
         QCOMPARE(reviewText->property("text").toString(), QString("641.5\nADA"));
+        const auto fitsReviewHeight = [](const QQuickItem *field) {
+            const auto top = field->property("topPadding").toDouble();
+            const auto bottom = field->property("bottomPadding").toDouble();
+            const auto content = field->property("contentHeight").toDouble();
+            const auto background = field->property("implicitBackgroundHeight").toDouble();
+            return top == bottom && top <= 4 && qAbs(field->height() - qMax(background, content + top + bottom)) <= 1;
+        };
+        QTRY_VERIFY(fitsReviewHeight(reviewText));
+        const auto twoLineHeight = reviewText->height();
         reviewText->forceActiveFocus();
         QTest::keyClick(window, Qt::Key_A, Qt::ControlModifier);
         QTest::keyClick(window, Qt::Key_X);
@@ -1531,9 +1570,11 @@ private slots:
         QCOMPARE(jobs.first().toMap().value("lines").toList().first().toMap().value("text").toString(), QString("x"));
         QCOMPARE(jobs.last().toMap().value("lines").toList().first().toMap().value("text").toString(), QString("641.5\nADA"));
         QTRY_VERIFY(preview->property("source") != reviewedImage);
+        QTRY_VERIFY(fitsReviewHeight(reviewText) && reviewText->height() < twoLineHeight);
         const auto previewWithoutSeries = preview->property("source");
         auto *missingSeries = item(window->contentItem(), "reviewMissingText");
-        QVERIFY(missingSeries && missingSeries->isVisible() && missingSeries->height() >= 38);
+        QVERIFY(missingSeries && missingSeries->isVisible());
+        QTRY_VERIFY(fitsReviewHeight(missingSeries) && missingSeries->height() < twoLineHeight);
         QVERIFY(missingSeries->property("text").toString().isEmpty());
         QCOMPARE(missingSeries->property("placeholderText").toString(), QString("Text to print"));
         press("reviewMissingText");
