@@ -2,6 +2,8 @@
 
 Chiroprinter helps library catalogers print book spine labels from Koha. Scan a batch of item barcodes, choose a matching template for each item, review the populated labels, and print them together through the system print dialog.
 
+Open the question-mark button next to Settings, or press F1, for the in-app setup and printing walkthrough.
+
 ## Run on Omarchy
 
 Install CMake, a C++17 compiler, Qt 6 Base, Qt 6 Declarative, and Qt SVG. From the repository root:
@@ -59,7 +61,7 @@ Chiroprinter prints one label per page at actual size, at the top-left of the pr
 | Ctrl+L | Focus and select the barcode |
 | Ctrl+P | Open the batch print dialog from review |
 | Ctrl+Q | Quit |
-| F1 | Show shortcuts |
+| F1 | Open Help |
 
 ## Run the portable Windows x64 beta
 

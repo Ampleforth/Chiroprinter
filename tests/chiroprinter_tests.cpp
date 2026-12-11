@@ -759,6 +759,15 @@ private slots:
             QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier,
                               button->mapToScene(button->boundingRect().center()).toPoint());
         };
+        press("openHelp");
+        QTRY_VERIFY(help->property("opened").toBool());
+        QCOMPARE(help->property("title").toString(), QString("Chiroprinter Help"));
+        const auto *guide = item(window->contentItem(), "helpScroll");
+        QVERIFY(guide);
+        QVERIFY(guide->property("contentHeight").toDouble() > guide->height());
+        QTest::keyClick(window, Qt::Key_Escape);
+        QTRY_VERIFY(!help->property("visible").toBool());
+
         press("openSettings");
         auto *settings = window->findChild<QObject *>("settingsEditor");
         QVERIFY(settings);
