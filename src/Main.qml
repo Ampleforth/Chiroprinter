@@ -10,7 +10,7 @@ ApplicationWindow {
     minimumWidth: 820
     minimumHeight: 590
     visible: true
-    title: qsTr("Chiroprinter Beta")
+    title: qsTr("Chiroprinter")
     readonly property var colors: backend.themes.find(entry => entry.id === backend.themeId) || backend.themes[0]
     readonly property color backgroundColor: colors.background
     readonly property color surfaceColor: colors.surface

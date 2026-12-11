@@ -40,6 +40,6 @@ jobs:
         if: github.event_name == 'push'
         uses: actions/upload-artifact@v4
         with:
-          name: Chiroprinter-Beta-Windows-x64
-          path: dist/Chiroprinter-Beta-Windows-x64.zip
+          name: Chiroprinter-1.0.0-Windows-x64
+          path: dist/Chiroprinter-1.0.0-Windows-x64.zip
           if-no-files-found: error

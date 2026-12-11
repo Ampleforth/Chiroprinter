@@ -4,6 +4,10 @@ Chiroprinter helps library catalogers print book spine labels from Koha. Scan a 
 
 Open the question-mark button next to Settings, or press F1, for the in-app setup and printing walkthrough.
 
+The screenshots show a batch of fictional books in the default Dracula theme.
+
+![Scan queue with two fictional books and branch-specific template dropdowns](docs/screenshots/scan-and-templates.png)
+
 ## Run on Omarchy
 
 Install CMake, a C++17 compiler, Qt 6 Base, Qt 6 Declarative, and Qt SVG. From the repository root:
@@ -13,13 +17,13 @@ bin/test
 ./build/chiroprinter
 ```
 
-Choose **Try a sample** to try the review workflow without a Koha connection. Use **Branches** and **Templates** to set up reusable labels.
+Use **Branches** and **Templates** to set up reusable labels.
 
 ## Connect to Koha
 
 1. In Koha, enable the `RESTOAuth2ClientCredentials` preference and create an API key for an account with the `catalogue` permission. Use a dedicated cataloging lookup account.
 2. Open the **Settings** gear and the **Koha API** tab. Enter your Koha staff HTTPS URL, client ID, and client secret. All branches use this connection. The secret is saved in Windows Credential Manager or a Linux Secret Service keyring. On Linux, install `secret-tool` (part of `libsecret` on Arch) and use an unlocked keyring.
-3. Add branches under **Branches**. You can use the short Koha branch code as the branch name. Use the branch picker on the Templates page to edit a branch’s templates. Scanned items use the branch whose name matches the Home Library code Koha returns. **Delete…** removes a branch and its templates after confirmation. Copies in other branches are retained.
+3. Add branches under **Branches**. You can use the short Koha branch code as the branch name. Use the branch picker on the Templates page to edit a branch’s templates. Scanned items use the branch whose name matches the Home Library code Koha returns. The trash icon removes a branch and its templates after confirmation. Copies in other branches are retained.
 
 The client obtains an OAuth2 token, queries the item by exact barcode and reads its linked MARC record. **SIP settings** remain accessible from the Koha API tab for older setups. An existing SIP configuration stays active until you save API settings. SIP can use deployment-specific custom tags and can return a stored barcode that differs from the original scan. See the [Koha REST API reference](https://api.koha-community.org/) and [SIP2 manual](https://koha-community.org/manual/latest/en/html/apis_protocols.html#sip2).
 
@@ -33,6 +37,8 @@ In **Templates**, choose a branch and add a label. The grid shows each template,
 - Use **Custom Koha field** for additional keys such as `ITEM.inventory_number`, `MARC.521.a`, or a SIP field code. The app uses the first nonempty occurrence of a custom MARC subfield. Accelerated Reader specifically uses a 526 marked Accelerated Reader or AR.
 - Optionally filter a template by a field and value, such as **LOCATION** equals a shelving location code. Blank rules offer the template for every item in the branch. The pencil edits a template, the copy icon clones it to another branch, and the trash icon deletes it after confirmation.
 - Arial Rounded MT Bold, Calibri, and Tahoma are listed in the font picker. Use Arial Rounded MT Bold at 11 pt with the extra Bold option off when the specification calls for Regular. Install licensed copies on the printing workstation for exact output. A preview message identifies fonts the workstation substitutes.
+
+![Template builder with call-number and fixed-text fields color-matched to the preview](docs/screenshots/template-builder.png)
 
 ## Set label stock and printer
 
@@ -49,9 +55,11 @@ Open the **Settings** gear, select **Share configuration**, and choose **Export�
 ## Review and print
 
 1. Set the scanner to act as a keyboard and send Enter after each barcode. When the queue is ready, select **Submit to Koha**. The scan grid shows the title and author when available. Home Library, Item Type, and Shelving Location have separate text labels and colors alongside the template and actions. Enable **Auto-Query** to look up each barcode as you add it and choose templates directly on the Scan screen. When Koha normalizes a scanned barcode, the app shows the barcode on the matching Koha record as well.
-2. Choose a matching template from each item’s dropdown. Each dropdown uses the item’s Home Library and any template field rules. If a lookup fails or an item has no matching templates, correct the SIP settings or branch templates and retry, or remove that item from the batch.
+2. Choose a matching template from each item’s dropdown. Each dropdown uses the item’s Home Library and any template field rules. If a lookup fails or an item has no matching templates, check the Koha connection or branch templates and retry, or remove that item from the batch.
 3. Select **Review labels**. Check each preview and make any final edits. These edits apply to this batch. If Koha omits a field, you can fill it in during review.
 4. Select **Print batch** to send all reviewed labels in scan order as one print job. Use **New batch** to clear the queue and start again.
+
+![Batch review with two editable labels and their print previews](docs/screenshots/review-labels.png)
 
 Chiroprinter prints one label per page at actual size, at the top-left of the printer’s available area, with a 1/8-inch design inset on each side. On Windows, use the printer driver’s label stock settings in the print dialog. The batch uses one stock size. If labels in the batch have different dimensions, choose stock big enough for the largest width and height. Test the first job on the target stock before production use.
 
@@ -63,9 +71,9 @@ Chiroprinter prints one label per page at actual size, at the top-left of the pr
 | Ctrl+Q | Quit |
 | F1 | Open Help |
 
-## Run the portable Windows x64 beta
+## Run the portable Windows x64 build
 
-Download the **Chiroprinter-Beta-Windows-x64** artifact from a successful Windows job in GitHub Actions. Extract the included ZIP, then run **Chiroprinter.exe** inside the extracted folder. Keep the DLLs and subfolders beside it. Windows still needs the driver for your chosen printer.
+Download the **Chiroprinter-1.0.0-Windows-x64** ZIP from [GitHub Releases](https://github.com/Ampleforth/Chiroprinter/releases). Extract the ZIP, then run **Chiroprinter.exe** inside the extracted folder. Keep the DLLs and subfolders beside it. Windows still needs the driver for your chosen printer.
 
 ## Build on Windows
 
