@@ -755,6 +755,29 @@ private slots:
         window->requestActivate();
         QVERIFY(QTest::qWaitForWindowActive(window));
 
+        auto press = [&](const QString &name) {
+            QQuickItem *button = nullptr;
+            QTRY_VERIFY((button = item(window->contentItem(), name)) && button->isVisible());
+            QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier,
+                              button->mapToScene(button->boundingRect().center()).toPoint());
+        };
+        auto *autoQuery = item(window->contentItem(), "autoQuery");
+        auto *submitBatch = item(window->contentItem(), "submitBatch");
+        auto *reviewAutoBatch = item(window->contentItem(), "reviewAutoBatch");
+        QVERIFY(autoQuery && submitBatch && reviewAutoBatch);
+        QVERIFY(autoQuery->property("checked").toBool());
+        QVERIFY(!submitBatch->isVisible());
+        QVERIFY(reviewAutoBatch->isVisible());
+        const auto rightEdge = [](const QQuickItem *control) {
+            return qRound(control->mapToScene(QPointF(control->width(), 0)).x());
+        };
+        const int reviewRight = rightEdge(reviewAutoBatch);
+        press("autoQuery");
+        QTRY_VERIFY(!autoQuery->property("checked").toBool());
+        QVERIFY(submitBatch->isVisible());
+        QVERIFY(!reviewAutoBatch->isVisible());
+        QTRY_COMPARE(rightEdge(submitBatch), reviewRight);
+
         auto *barcode = item(window->contentItem(), "barcode");
         QVERIFY(barcode);
         QTRY_VERIFY(barcode->hasActiveFocus());
@@ -779,12 +802,6 @@ private slots:
         QVERIFY(window->setProperty("branchId", backend.branches().first().toMap().value("id")));
         QVERIFY(window->setProperty("mode", 2));
         QVERIFY(branchSelect->isVisible());
-        auto press = [&](const QString &name) {
-            QQuickItem *button = nullptr;
-            QTRY_VERIFY((button = item(window->contentItem(), name)) && button->isVisible());
-            QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier,
-                              button->mapToScene(button->boundingRect().center()).toPoint());
-        };
         press("openHelp");
         QTRY_VERIFY(help->property("opened").toBool());
         QCOMPARE(help->property("title").toString(), QString("Chiroprinter Help"));
@@ -957,6 +974,8 @@ private slots:
         QVERIFY(QMetaObject::invokeMethod(window, "resetBatch"));
         press("autoQuery");
         QTRY_VERIFY(window->property("autoQuery").toBool());
+        QVERIFY(!submitBatch->isVisible());
+        QVERIFY(reviewAutoBatch->isVisible());
         for (int i = 0; i < 2; ++i) {
             QVERIFY(barcode->setProperty("text", QString::number(2000 + i)));
             QTest::keyClick(window, Qt::Key_Return);

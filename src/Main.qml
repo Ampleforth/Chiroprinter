@@ -47,7 +47,7 @@ ApplicationWindow {
     property var results: []
     property var selected: Object.create(null)
     property var reviewJobs: []
-    property bool autoQuery: false
+    property bool autoQuery: true
     property bool batchBusy: false
     readonly property int countFinished: results.filter(row => row.done).length
     property string currentBarcode: ""
@@ -99,11 +99,8 @@ ApplicationWindow {
         queueInput()
         if (!queued.length)
             return
-        if (!autoQuery)
-            stage = 1
+        stage = 1
         startQueries(true)
-        if (autoQuery)
-            barcode.forceActiveFocus()
     }
 
     function startQueries(retryFailures) {
@@ -674,13 +671,14 @@ ApplicationWindow {
                                                 barcode.forceActiveFocus()
                                             }
                                         }
+                                        Item { Layout.fillWidth: true }
                                         PrimaryButton {
                                             objectName: "submitBatch"
                                             text: qsTr("Submit to Koha")
+                                            visible: !win.autoQuery
                                             enabled: !win.batchBusy && (win.queued.length > 0 || barcode.text.trim().length > 0)
                                             onClicked: win.submit()
                                         }
-                                        Item { Layout.fillWidth: true }
                                         PrimaryButton {
                                             objectName: "reviewAutoBatch"
                                             text: qsTr("Review labels")
@@ -1987,7 +1985,7 @@ ApplicationWindow {
                         {heading: qsTr("1. Connect to Koha"), body: qsTr("In Koha, enable RESTOAuth2ClientCredentials and create an API key under More → Manage API keys for an account with catalogue permissions. In Chiroprinter, open the Settings gear and choose Koha API. Enter the staff HTTPS base URL, client ID and client secret, then save. The secret stays in your system credential store. For legacy connections, open SIP settings from the Koha API page and enter the server, port, institution and account details.")},
                         {heading: qsTr("2. Add branches and configure printing"), body: qsTr("Under Branches, add one entry per Koha Home Library code. Use the short code as the branch name so scanned items find the right templates. Under Settings → Print settings, set the global units, preferred printer and default size for new templates. Stock defaults to 1.25 inches wide by 1 inch tall. Existing templates have their own dimensions. On Windows, install the printer driver and select the matching stock in the system print dialog.")},
                         {heading: qsTr("3. Build a spine-label template"), body: qsTr("Open Templates, choose a branch, then select New template. Name the template and check its dimensions. Add lines containing fixed text or Koha fields such as call number, author cutter, series volume or Accelerated Reader level. Set each line’s font, size and capitalization. Use Trim to keep characters or text around a delimiter, and add a prefix or suffix if needed. The preview links each line to its output by color. Add a match rule if the template should appear only for a specific field value. Save the template. The pencil edits, the copy icon clones, and the trash can deletes after confirmation.")},
-                        {heading: qsTr("4. Scan items and choose templates"), body: qsTr("Use a scanner in keyboard mode that sends Enter after each barcode, or type the barcode and press Enter. Submit the queue to Koha. Turn on Auto-Query to look up each barcode as you add it and pick templates directly on Scan. Each result shows its Home Library and offers templates for that branch. If a result has no matching templates, check the branch code and template rules. Use the trash can to remove an item from the queue.")},
+                        {heading: qsTr("4. Scan items and choose templates"), body: qsTr("Use a scanner in keyboard mode that sends Enter after each barcode, or type the barcode and press Enter. Auto-Query is on by default. It looks up each barcode as you add it and lets you pick templates directly on Scan. Turn Auto-Query off to queue barcodes and look them up together with Submit to Koha. Each result shows its Home Library and offers templates for that branch. If a result has no matching templates, check the branch code and template rules. Use the trash can to remove an item from the queue.")},
                         {heading: qsTr("5. Review and print"), body: qsTr("Select a template for every item, then open Review labels. Compare the preview with the stock and edit any label text that needs adjustment. Review edits affect only this batch. Select Print batch, confirm the printer and stock in the system dialog, and print. Choose New batch when you are ready to scan again.")},
                         {heading: qsTr("6. Share templates and change the appearance"), body: qsTr("In Settings → Share configuration, choose Export, check the branches to include, and save the JSON file. On another workstation, import it from the same screen and configure Koha and printing there. Settings → Appearance changes the theme for the current workstation. Dracula is the default, and Catppuccin Latte and Solarized Light are light options.")},
                         {heading: qsTr("Keyboard shortcuts"), body: qsTr("Enter   Add the barcode to the queue\nCtrl+L   Focus the barcode\nCtrl+P   Print the reviewed batch\nCtrl+Q   Quit\nF1   Open Help")}
