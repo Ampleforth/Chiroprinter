@@ -43,6 +43,7 @@ QVariantMap theme(const QString &id, const QString &name, bool light,
     return {{"id", id}, {"name", name}, {"light", light}, {"background", background}, {"surface", surface},
             {"header", header}, {"grid", grid}, {"text", textColor(text)}, {"secondary", textColor(secondary)},
             {"accent", selected}, {"highlightText", QColor(selectionText)},
+            {"ruleOperator", readable(QColor(accent), {QColor(background), QColor(surface)}, light, 7.1)},
             {"outline", readable(QColor(grid), surfaces, light, 3.0)},
             {"edit", textColor(edit)}, {"copy", textColor(copy)}, {"remove", textColor(remove)}};
 }

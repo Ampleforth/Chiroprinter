@@ -1,4 +1,6 @@
 #include "backend.h"
+
+#include <algorithm>
 #include "appearance.h"
 #include "siplookup.h"
 #include "credentials.h"
@@ -20,13 +22,46 @@
 #include <QSaveFile>
 #include <QStandardPaths>
 #include <QTextBoundaryFinder>
+#include <QTextLayout>
 #include <QUuid>
 
 namespace {
 constexpr int pixelsPerMm = 12;
-constexpr double labelInsetMm = 25.4 / 8.0;
+constexpr double labelSideInsetMm = 25.4 / 8.0;
+constexpr double lineTighteningPixels = 0.75 * 25.4 / 72 * pixelsPerMm;
 const QStringList draculaFields{"#8be9fd", "#ff79c6", "#50fa7b", "#bd93f9",
                                 "#ffb86c", "#f1fa8c", "#ff5555", "#f8f8f2"};
+
+const QRegularExpression titleWordPattern(R"([\p{L}\p{N}][\p{L}\p{N}\p{M}]*(?:['’‐‑-][\p{L}\p{N}][\p{L}\p{N}\p{M}]*)*)");
+
+QString foldedTitleWord(QString word) {
+    return word.replace(QChar(0x2019), '\'').normalized(QString::NormalizationForm_C).toCaseFolded();
+}
+
+QStringList parseTitleWords(const QString &text) {
+    QStringList words;
+    auto matches = titleWordPattern.globalMatch(text);
+    while (matches.hasNext())
+        words.append(foldedTitleWord(matches.next().captured()));
+    words.removeDuplicates();
+    return words;
+}
+
+std::optional<QStringList> readTitleWords(const QVariant &value) {
+    if (value.metaType().id() != QMetaType::QVariantList)
+        return std::nullopt;
+    QStringList words;
+    for (const auto &entry : value.toList()) {
+        if (entry.metaType().id() != QMetaType::QString)
+            return std::nullopt;
+        const auto word = entry.toString().trimmed();
+        if (titleWordPattern.match(word).capturedLength() != word.size() || word.isEmpty())
+            return std::nullopt;
+        words.append(foldedTitleWord(word));
+    }
+    words.removeDuplicates();
+    return words;
+}
 
 QString id() {
     return QUuid::createUuid().toString(QUuid::WithoutBraces);
@@ -110,6 +145,7 @@ QSizeF dimensions(const QVariantMap &label) {
 struct RenderedLabel {
     QImage image;
     bool fits = false;
+    int textBottom = 0;
 };
 
 RenderedLabel render(const QVariantMap &label, const QVariantList &lines, bool colorFields = false) {
@@ -121,32 +157,49 @@ RenderedLabel render(const QVariantMap &label, const QVariantList &lines, bool c
     QPainter painter(&image);
     painter.setRenderHint(QPainter::TextAntialiasing);
     painter.setPen(Qt::black);
-    const int margin = qCeil(pixelsPerMm * labelInsetMm);
+    const int margin = qCeil(pixelsPerMm * labelSideInsetMm);
     const int width = image.width() - margin * 2;
-    int y = margin;
+    qreal y = 0;
+    qreal bottom = 0;
     bool fits = true;
-    painter.setClipRect(QRect(margin, margin, width, image.height() - margin * 2));
+    QTextOption options(label.value("centered").toBool() ? Qt::AlignHCenter : Qt::AlignLeft);
+    options.setWrapMode(QTextOption::WordWrap);
+    const auto advance = [&](qreal height) {
+        bottom = y + height;
+        y = bottom - qMin(lineTighteningPixels, height * 0.06);
+    };
+    painter.setClipRect(QRect(margin, 0, width, image.height()));
     for (qsizetype index = 0; index < lines.size(); ++index) {
         const auto line = lines.at(index).toMap();
         if (colorFields)
             painter.setPen(QColor(draculaFields.at(index % draculaFields.size())));
-        const auto value = line.value("text").toString();
+        auto value = line.value("text").toString();
         if (value.isEmpty())
             continue;
         QFont font(line.value("font").toString());
         font.setPixelSize(qRound(qBound(4., line.value("points").toDouble(), 96.) * 25.4 / 72 * pixelsPerMm));
         font.setBold(line.value("bold").toBool());
-        painter.setFont(font);
-        const int align = label.value("centered").toBool() ? Qt::AlignHCenter : Qt::AlignLeft;
-        const int flags = align | Qt::AlignTop | Qt::TextWrapAnywhere;
-        const QRect available(margin, y, width, image.height());
-        const QRect bounds = painter.boundingRect(available, flags, value);
-        painter.drawText(available, flags, value);
-        y += bounds.height();
-        fits = fits && bounds.width() <= width && y <= image.height() - margin;
+        value.replace("\r\n", "\n").replace('\r', '\n');
+        for (const auto &paragraph : value.split('\n')) {
+            if (paragraph.isEmpty()) {
+                advance(QFontMetricsF(font, &image).height());
+                continue;
+            }
+            QTextLayout layout(paragraph, font, &image);
+            layout.setTextOption(options);
+            layout.beginLayout();
+            for (auto textLine = layout.createLine(); textLine.isValid(); textLine = layout.createLine()) {
+                textLine.setLineWidth(width);
+                textLine.setPosition(QPointF(0, y));
+                fits = fits && textLine.naturalTextWidth() <= width;
+                advance(textLine.height());
+            }
+            layout.endLayout();
+            layout.draw(&painter, QPointF(margin, 0));
+        }
     }
     painter.end();
-    return {image, fits};
+    return {image, fits && bottom <= image.height(), qCeil(bottom)};
 }
 }
 
@@ -164,6 +217,8 @@ Backend::Backend(const QString &storagePath, QObject *parent, CredentialStore *c
             const auto settings = config.toVariant().toMap();
             m_branches = settings.value("branches").toList();
             m_sipSettings = settings.value("sip").toMap();
+            if (const auto words = readTitleWords(settings.value("skippedTitleWords")))
+                m_skippedTitleWords = *words;
             const auto appearance = settings.value("theme").toString();
             for (const auto &theme : appThemes()) {
                 if (theme.toMap().value("id").toString() == appearance) {
@@ -222,11 +277,14 @@ void Backend::report(const QString &message) {
     emit statusChanged();
 }
 
-bool Backend::commit(const QVariantList &branches, const QVariantMap &sipSettings, const QVariantMap &printSettings, const QString &themeId) {
+bool Backend::commit(const QVariantList &branches, const QVariantMap &sipSettings, const QVariantMap &printSettings,
+                     const QString &themeId, const std::optional<QStringList> &skippedWords) {
     QDir dir = QFileInfo(m_storagePath).absoluteDir();
     QSaveFile file(m_storagePath);
     file.setDirectWriteFallback(false);
-    const auto data = QJsonDocument::fromVariant(QVariantMap{{"branches", branches}, {"sip", sipSettings}, {"printing", printSettings}, {"theme", themeId}}).toJson();
+    const auto titleWords = skippedWords.value_or(m_skippedTitleWords);
+    const auto data = QJsonDocument::fromVariant(QVariantMap{{"branches", branches}, {"sip", sipSettings},
+        {"printing", printSettings}, {"theme", themeId}, {"skippedTitleWords", titleWords}}).toJson();
     if (!dir.mkpath(".") || !file.open(QIODevice::WriteOnly) || file.write(data) != data.size() || !file.commit()) {
         report(tr("Could not save settings: %1").arg(file.errorString()));
         return false;
@@ -235,10 +293,14 @@ bool Backend::commit(const QVariantList &branches, const QVariantMap &sipSetting
     const bool changedSip = m_sipSettings != sipSettings;
     const bool changedPrint = m_printSettings != printSettings;
     const bool changedTheme = m_themeId != themeId;
+    const bool changedTitleWords = m_skippedTitleWords != titleWords;
     m_branches = branches;
     m_sipSettings = sipSettings;
     m_printSettings = printSettings;
     m_themeId = themeId;
+    m_skippedTitleWords = titleWords;
+    if (changedTitleWords && !m_item.isEmpty())
+        m_item.insert("TITLE.first", firstWordForItem(m_item));
     if (changedBranches)
         emit branchesChanged();
     if (changedSip)
@@ -247,7 +309,38 @@ bool Backend::commit(const QVariantList &branches, const QVariantMap &sipSetting
         emit printSettingsChanged();
     if (changedTheme)
         emit themeChanged();
+    if (changedTitleWords) {
+        emit skippedTitleWordsChanged();
+        emit lookupChanged();
+    }
     return true;
+}
+
+QStringList Backend::defaultSkippedTitleWords() {
+    return {"a", "an", "and", "as", "at", "but", "by", "for", "from", "in", "of", "on", "or", "the", "to", "with"};
+}
+
+bool Backend::saveSkippedTitleWords(const QString &text) {
+    const auto words = parseTitleWords(text);
+    if (words != m_skippedTitleWords && !commit(m_branches, m_sipSettings, m_printSettings, m_themeId, words))
+        return false;
+    report(tr("Skipped title words saved."));
+    return true;
+}
+
+QString Backend::firstTitleWord(const QString &title, const QStringList &skippedWords) const {
+    auto matches = titleWordPattern.globalMatch(title);
+    while (matches.hasNext()) {
+        const auto word = matches.next().captured();
+        if (!skippedWords.contains(foldedTitleWord(word)))
+            return word;
+    }
+    return {};
+}
+
+QString Backend::firstWordForItem(const QVariantMap &item) const {
+    const auto title = item.value("AJ").toString();
+    return firstTitleWord(title.isEmpty() ? item.value("TITLE.first").toString() : title, m_skippedTitleWords);
 }
 
 QVariantList Backend::themes() const {
@@ -353,11 +446,37 @@ bool Backend::saveSipSettings(const QVariantMap &settings) {
 
 namespace {
 
+QVariantList templateRules(const QVariantMap &label) {
+    if (label.contains("matchRules"))
+        return label.value("matchRules").toList();
+    const auto code = label.value("matchCode").toString();
+    const auto value = label.value("matchValue").toString();
+    if (code.isEmpty() && value.isEmpty())
+        return {};
+    return {QVariantMap{{"code", code}, {"value", value}}};
+}
+
 QVariantMap shareableTemplate(const QVariantMap &label) {
     QVariantMap result{{"width", label.value("width").toDouble()}, {"height", label.value("height").toDouble()},
                        {"centered", label.value("centered").toBool()}};
     for (const auto *key : {"name", "matchCode", "matchValue"})
         result.insert(key, label.value(key).toString());
+    if (label.contains("matchMode"))
+        result.insert("matchMode", label.value("matchMode").toString());
+    if (label.contains("matchRules")) {
+        const auto rules = label.value("matchRules");
+        if (rules.metaType().id() == QMetaType::QVariantList) {
+            QVariantList normalized;
+            for (const auto &entry : rules.toList()) {
+                const auto rule = entry.toMap();
+                normalized.append(QVariantMap{{"code", rule.value("code").toString()},
+                                              {"value", rule.value("value").toString()}});
+            }
+            result.insert("matchRules", normalized);
+        } else {
+            result.insert("matchRules", rules);
+        }
+    }
     QVariantList lines;
     for (const auto &entry : label.value("lines").toList()) {
         const auto source = entry.toMap();
@@ -372,6 +491,19 @@ QVariantMap shareableTemplate(const QVariantMap &label) {
     }
     result.insert("lines", lines);
     return result;
+}
+
+QVariantMap comparableTemplate(QVariantMap label) {
+    const auto rules = templateRules(label);
+    const auto mode = label.value("matchMode", "or");
+    label.remove("name");
+    label.remove("matchCode");
+    label.remove("matchValue");
+    label.remove("matchMode");
+    label.insert("matchRules", rules);
+    if (rules.size() > 1)
+        label.insert("matchMode", mode);
+    return label;
 }
 
 qsizetype findName(const QVariantList &entries, const QString &name) {
@@ -390,21 +522,26 @@ bool Backend::exportBranchConfig(const QUrl &url, const QStringList &branchIds) 
         return false;
     }
     QVariantList exported;
+    int version = 1;
     for (const auto &entry : m_branches) {
         const auto branch = entry.toMap();
         if (!branchIds.contains(branch.value("id").toString()))
             continue;
         QVariantList templates;
-        for (const auto &label : branch.value("templates").toList())
-            templates.append(shareableTemplate(label.toMap()));
+        for (const auto &entry : branch.value("templates").toList()) {
+            const auto label = entry.toMap();
+            if (templateRules(label).size() > 1)
+                version = 2;
+            templates.append(shareableTemplate(label));
+        }
         exported.append(QVariantMap{{"name", branch.value("name")}, {"templates", templates}});
     }
     if (exported.isEmpty()) {
         report(tr("Select at least one branch to export."));
         return false;
     }
-    const auto data = QJsonDocument::fromVariant(QVariantMap{{"format", "chiroprinter-branches"}, {"version", 1},
-                                                             {"branches", exported}}).toJson();
+    const auto data = QJsonDocument::fromVariant(QVariantMap{{"format", "chiroprinter-branches"}, {"version", version},
+        {"branches", exported}, {"skippedTitleWords", m_skippedTitleWords}}).toJson();
     QSaveFile file(url.toLocalFile());
     file.setDirectWriteFallback(false);
     if (!url.isLocalFile() || !file.open(QIODevice::WriteOnly) || file.write(data) != data.size() || !file.commit()) {
@@ -415,62 +552,194 @@ bool Backend::exportBranchConfig(const QUrl &url, const QStringList &branchIds) 
     return true;
 }
 
-bool Backend::importBranchConfig(const QUrl &url) {
+QVariantMap Backend::reviewBranchImport(const QUrl &url) {
+    cancelBranchImport();
     QFile file(url.toLocalFile());
     if (busy() || !url.isLocalFile() || !file.open(QIODevice::ReadOnly) || file.size() > 8 * 1024 * 1024) {
         report(tr("Could not read the branch configuration file. It must be a local file under 8 MB."));
-        return false;
+        return {};
     }
     const auto document = QJsonDocument::fromJson(file.readAll()).toVariant().toMap();
-    if (document.value("format").toString() != "chiroprinter-branches" || document.value("version").toInt() != 1
+    const auto version = document.value("version").toInt();
+    if (document.value("format").toString() != "chiroprinter-branches" || (version != 1 && version != 2)
         || document.value("branches").metaType().id() != QMetaType::QVariantList) {
         report(tr("This is not a supported Chiroprinter branch configuration file."));
-        return false;
+        return {};
     }
-    auto branches = m_branches;
+    auto titleWords = readTitleWords(document.value("skippedTitleWords"));
+    if (document.contains("skippedTitleWords") && !titleWords) {
+        report(tr("The file contains an invalid skipped title words list."));
+        return {};
+    }
+    if (titleWords && *titleWords == m_skippedTitleWords)
+        titleWords.reset();
+    QList<ImportTemplate> pending;
+    QStringList emptyBranches;
+    QVariantList rows;
+    QMap<QString, QMap<QString, QVariantMap>> earlier;
+    QMap<QString, QSet<QString>> defaultOverwrites;
+    QSet<QString> branchNames;
     for (const auto &entry : document.value("branches").toList()) {
         const auto incoming = entry.toMap();
         const auto name = incoming.value("name").toString().trimmed();
         if (name.isEmpty() || incoming.value("templates").metaType().id() != QMetaType::QVariantList) {
             report(tr("The file contains an invalid branch."));
-            return false;
+            return {};
         }
-        auto index = findName(branches, name);
-        if (index < 0) {
-            index = branches.size();
-            branches.append(QVariantMap{{"name", name}, {"id", id()}, {"templates", QVariantList{}}});
-        }
-        auto branch = branches.at(index).toMap();
-        auto templates = branch.value("templates").toList();
-        for (const auto &entry : incoming.value("templates").toList()) {
+        const auto key = name.toCaseFolded();
+        branchNames.insert(key);
+        const auto incomingTemplates = incoming.value("templates").toList();
+        const auto branchIndex = findName(m_branches, name);
+        if (incomingTemplates.isEmpty() && branchIndex < 0)
+            emptyBranches.append(name);
+        const auto stored = branchIndex < 0 ? QVariantList() : m_branches.at(branchIndex).toMap().value("templates").toList();
+        for (const auto &entry : incomingTemplates) {
             auto label = shareableTemplate(entry.toMap());
+            const auto title = label.value("name").toString().trimmed();
+            label.insert("name", title);
             const auto error = validateTemplate(label);
             if (!error.isEmpty()) {
                 report(tr("Invalid template in branch %1: %2").arg(name, error));
+                return {};
+            }
+            int existingCount = 0;
+            QVariantMap comparison;
+            bool unchanged = false;
+            for (const auto &templateEntry : stored) {
+                const auto existing = templateEntry.toMap();
+                if (existing.value("name").toString().compare(title, Qt::CaseInsensitive) == 0) {
+                    const auto existingLabel = shareableTemplate(existing);
+                    if (comparableTemplate(existingLabel) == comparableTemplate(label)) {
+                        unchanged = true;
+                        break;
+                    }
+                    if (++existingCount == 1)
+                        comparison = existingLabel;
+                }
+            }
+            if (unchanged)
+                continue;
+            const auto titleKey = title.toCaseFolded();
+            if (existingCount == 0)
+                comparison = earlier[key].value(titleKey);
+            const bool duplicate = !comparison.isEmpty();
+            const bool canOverwrite = duplicate && existingCount <= 1;
+            const bool defaultOverwrite = canOverwrite && !defaultOverwrites[key].contains(titleKey);
+            if (defaultOverwrite)
+                defaultOverwrites[key].insert(titleKey);
+            earlier[key].insert(titleKey, label);
+            pending.append({name, label, duplicate, canOverwrite});
+            rows.append(QVariantMap{{"branchName", name}, {"templateName", title}, {"incoming", label},
+                {"comparison", comparison}, {"existing", existingCount > 0}, {"duplicate", duplicate},
+                {"canOverwrite", canOverwrite}, {"defaultAction", !duplicate ? "import" : defaultOverwrite ? "overwrite" : "skip"}});
+        }
+    }
+    if (pending.isEmpty() && emptyBranches.isEmpty() && !titleWords) {
+        report(tr("No changes to import."));
+        return {};
+    }
+    m_importSnapshot = m_branches;
+    m_importTemplates = pending;
+    m_importEmptyBranches = emptyBranches;
+    m_importTitleWordsSnapshot = m_skippedTitleWords;
+    m_importSkippedTitleWords = titleWords;
+    QVariantMap review{{"rows", rows}, {"branchCount", branchNames.size()}, {"addsBranches", !emptyBranches.isEmpty()}};
+    if (titleWords)
+        review.insert("skippedTitleWords", *titleWords);
+    return review;
+}
+
+bool Backend::applyBranchImport(const QVariantList &choices, bool importTitleWords) {
+    if (!m_importSnapshot || choices.size() != m_importTemplates.size()) {
+        report(tr("Open the configuration file again to review the import."));
+        return false;
+    }
+    const auto titleWords = importTitleWords ? m_importSkippedTitleWords : std::nullopt;
+    if (titleWords && m_importTitleWordsSnapshot != m_skippedTitleWords) {
+        report(tr("Skipped title words changed. Reopen the configuration file before importing."));
+        return false;
+    }
+    if (busy() || m_branches != *m_importSnapshot) {
+        report(tr("Branches or templates changed. Reopen the configuration file before importing."));
+        return false;
+    }
+    auto branches = m_branches;
+    const auto ensureBranch = [&](const QString &name) {
+        const auto existing = findName(branches, name);
+        if (existing >= 0)
+            return existing;
+        branches.append(QVariantMap{{"name", name}, {"id", id()}, {"templates", QVariantList{}}});
+        return branches.size() - 1;
+    };
+    for (const auto &name : m_importEmptyBranches)
+        ensureBranch(name);
+
+    QMap<QString, QSet<QString>> overwritten;
+    // Apply original names first so a rename cannot silently take the name of a later row.
+    for (const bool renamePass : {false, true}) {
+        for (qsizetype index = 0; index < choices.size(); ++index) {
+            const auto choice = choices.at(index).toMap();
+            const auto action = choice.value("action").toString();
+            if (action == "skip" || (action == "rename") != renamePass)
+                continue;
+            const auto &pending = m_importTemplates.at(index);
+            auto label = pending.label;
+            const auto original = label.value("name").toString();
+            const auto name = renamePass ? choice.value("name").toString().trimmed() : original;
+            if ((!pending.duplicate && action != "import") || (pending.duplicate && !renamePass
+                    && (action != "overwrite" || !pending.canOverwrite))) {
+                report(tr("Choose a valid import action for %1 in %2.").arg(original, pending.branch));
                 return false;
             }
-            const auto base = label.value("name").toString().trimmed();
-            label.insert("name", base);
-            for (int copy = 0;; ++copy) {
-                if (copy > 0)
-                    label.insert("name", copy == 1 ? tr("%1 (imported)").arg(base) : tr("%1 (imported %2)").arg(base).arg(copy));
-                const auto existing = findName(templates, label.value("name").toString());
-                if (existing < 0) {
-                    label.insert("id", id());
-                    templates.append(label);
-                    break;
+            if (action == "overwrite") {
+                auto &names = overwritten[pending.branch.toCaseFolded()];
+                if (names.contains(original.toCaseFolded())) {
+                    report(tr("Choose only one template to overwrite %1 in %2.").arg(original, pending.branch));
+                    return false;
                 }
-                if (shareableTemplate(templates.at(existing).toMap()) == label)
-                    break;
+                names.insert(original.toCaseFolded());
             }
+            const auto branchIndex = ensureBranch(pending.branch);
+            auto branch = branches.at(branchIndex).toMap();
+            auto templates = branch.value("templates").toList();
+            const auto existing = findName(templates, name);
+            if (renamePass && (name.isEmpty() || name.compare(original, Qt::CaseInsensitive) == 0 || existing >= 0)) {
+                report(tr("Enter an unused name for %1 in %2.").arg(original, pending.branch));
+                return false;
+            }
+            if (existing >= 0) {
+                const auto previous = templates.at(existing).toMap();
+                label.insert("id", previous.value("id"));
+                label.insert("name", previous.value("name"));
+                templates[existing] = label;
+            } else {
+                label.insert("id", id());
+                label.insert("name", name);
+                templates.append(label);
+            }
+            branch.insert("templates", templates);
+            branches[branchIndex] = branch;
         }
-        branch.insert("templates", templates);
-        branches[index] = branch;
     }
-    if (!commit(branches, m_sipSettings, m_printSettings, m_themeId))
+    const bool branchesChanged = branches != m_branches;
+    if (!branchesChanged && !titleWords) {
+        cancelBranchImport();
+        report(tr("No changes to import."));
+        return true;
+    }
+    if (!commit(branches, m_sipSettings, m_printSettings, m_themeId, titleWords))
         return false;
-    report(tr("Branches and templates imported."));
+    cancelBranchImport();
+    report(branchesChanged ? tr("Branches and templates imported.") : tr("Skipped title words imported."));
     return true;
+}
+
+void Backend::cancelBranchImport() {
+    m_importSnapshot.reset();
+    m_importTemplates.clear();
+    m_importEmptyBranches.clear();
+    m_importSkippedTitleWords.reset();
+    m_importTitleWordsSnapshot.clear();
 }
 
 bool Backend::saveBranch(const QVariantMap &branch) {
@@ -519,10 +788,15 @@ QString Backend::validateTemplate(const QVariantMap &label) const {
     if (label.value("name").toString().trimmed().isEmpty() || !dimensions(label).isValid() || lines.isEmpty()) {
         return tr("Enter a template name, dimensions from 8 to 150 mm, and at least one line.");
     }
-    const QString matchCode = label.value("matchCode").toString();
-    if ((!matchCode.isEmpty() && !validField(matchCode))
-        || (matchCode.isEmpty() != label.value("matchValue").toString().isEmpty())) {
-        return tr("Enter both the match field and its value, or leave both blank.");
+    if (label.contains("matchRules") && label.value("matchRules").metaType().id() != QMetaType::QVariantList)
+        return tr("Matching rules must be a list.");
+    const auto mode = label.value("matchMode", "or").toString();
+    if (mode != "or" && mode != "and")
+        return tr("Choose whether any or all matching rules must match.");
+    for (const auto &entry : templateRules(label)) {
+        const auto rule = entry.toMap();
+        if (!validField(rule.value("code").toString()) || rule.value("value").toString().trimmed().isEmpty())
+            return tr("Enter a field and value for each matching rule.");
     }
     for (const auto &line : lines) {
         const auto code = line.toMap().value("code").toString();
@@ -652,18 +926,30 @@ void Backend::lookup(const QString &input) {
 }
 
 void Backend::completeLookup(const QVariantMap &item, const QString &message) {
-    m_item = item;
+    auto result = item;
+    if (!result.isEmpty())
+        result.insert("TITLE.first", firstWordForItem(item));
+    m_item = result;
     report(message);
     emit lookupChanged();
-    emit lookupFinished(item, item.isEmpty() ? message : QString());
+    emit lookupFinished(result, result.isEmpty() ? message : QString());
 }
 
 QVariantList Backend::matchingTemplates(const QVariantList &templates, const QVariantMap &item) const {
     QVariantList matches;
     for (const auto &entry : templates) {
         const auto label = entry.toMap();
-        const auto code = label.value("matchCode").toString();
-        if (code.isEmpty() || item.value(code).toString().compare(label.value("matchValue").toString(), Qt::CaseInsensitive) == 0)
+        const auto rules = templateRules(label);
+        const auto matchesRule = [&](const QVariant &entry) {
+            const auto rule = entry.toMap();
+            const auto code = rule.value("code").toString();
+            const auto value = rule.value("value").toString();
+            const auto source = code == "TITLE.first" ? firstWordForItem(item) : item.value(code).toString();
+            return !code.isEmpty() && !value.isEmpty() && source.compare(value, Qt::CaseInsensitive) == 0;
+        };
+        const bool matchAll = label.value("matchMode").toString() == "and";
+        if (rules.isEmpty() || (matchAll ? std::all_of(rules.cbegin(), rules.cend(), matchesRule)
+                                         : std::any_of(rules.cbegin(), rules.cend(), matchesRule)))
             matches.append(entry);
     }
     return matches;
@@ -675,7 +961,7 @@ QVariantList Backend::resolve(const QVariantMap &label, const QVariantMap &item)
     for (const auto &entry : label.value("lines").toList()) {
         auto line = entry.toMap();
         const auto code = line.value("code").toString();
-        const auto source = item.value(code).toString();
+        const auto source = code == "TITLE.first" ? firstWordForItem(item) : item.value(code).toString();
         QString value = code.isEmpty() ? line.value("value").toString() : trimField(source, line);
         if (!code.isEmpty() && line.value("split").toBool())
             value = value.trimmed().replace(whitespace, "\n");
@@ -723,6 +1009,7 @@ bool Backend::printBatch(const QVariantList &jobs) {
     };
     QList<Page> pages;
     QSizeF stock(0, 0);
+    double textHeight = 0;
     for (qsizetype i = 0; i < jobs.size(); ++i) {
         const auto job = jobs.at(i).toMap();
         const auto label = job.value("label").toMap();
@@ -741,6 +1028,7 @@ bool Backend::printBatch(const QVariantList &jobs) {
         }
         const auto size = dimensions(label);
         stock = stock.expandedTo(size);
+        textHeight = qMax(textHeight, drawn.textBottom * size.height() / drawn.image.height());
         pages.append({size, std::move(drawn.image)});
     }
     const auto preferred = m_printSettings.value("printer").toString();
@@ -764,11 +1052,12 @@ bool Backend::printBatch(const QVariantList &jobs) {
     dialog.setOption(QAbstractPrintDialog::PrintSelection, false);
     if (dialog.exec() != QDialog::Accepted)
         return false;
-    const auto printable = printer.pageLayout().paintRect(QPageLayout::Millimeter);
-    const double left = qMax(0., printable.left() - labelInsetMm);
-    const double top = qMax(0., printable.top() - labelInsetMm);
-    if (printable.right() + 0.15 < left + stock.width() - labelInsetMm
-        || printable.bottom() + 0.15 < top + stock.height() - labelInsetMm) {
+    const auto printLayout = printer.pageLayout();
+    const auto printable = printLayout.paintRect(QPageLayout::Millimeter);
+    const double left = qMax(0., printable.left() - labelSideInsetMm);
+    if (printable.right() + 0.15 < left + stock.width() - labelSideInsetMm
+        || printLayout.fullRect(QPageLayout::Millimeter).height() + 0.15 < stock.height()
+        || printable.height() + 0.15 < textHeight) {
         report(tr("The selected printer's printable area is too small. Check the paper size and margins."));
         return false;
     }
@@ -788,7 +1077,6 @@ bool Backend::printBatch(const QVariantList &jobs) {
         const auto &page = pages.at(i);
         // Send black marks only. An opaque white/gray raster can cause dithering on thermal drivers.
         const double leftPx = (left - printable.left()) * x;
-        const double topPx = (top - printable.top()) * y;
         const double scaleX = page.size.width() * x / page.image.width();
         const double scaleY = page.size.height() * y / page.image.height();
         QList<QRectF> marks;
@@ -800,7 +1088,7 @@ bool Backend::printBatch(const QVariantList &jobs) {
                 if (black && run < 0) {
                     run = col;
                 } else if (!black && run >= 0) {
-                    marks.append(QRectF(leftPx + run * scaleX, topPx + row * scaleY, (col - run) * scaleX, scaleY));
+                    marks.append(QRectF(leftPx + run * scaleX, row * scaleY, (col - run) * scaleX, scaleY));
                     run = -1;
                 }
             }

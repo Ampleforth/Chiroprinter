@@ -2,6 +2,7 @@
 
 #include <QObject>
 #include <QVariant>
+#include <optional>
 
 class SipLookup;
 class CredentialStore;
@@ -20,6 +21,8 @@ class Backend : public QObject {
     Q_PROPERTY(QString licenseText READ licenseText CONSTANT)
     Q_PROPERTY(QStringList fonts READ fonts CONSTANT)
     Q_PROPERTY(QStringList fieldColors READ fieldColors CONSTANT)
+    Q_PROPERTY(QStringList skippedTitleWords READ skippedTitleWords NOTIFY skippedTitleWordsChanged)
+    Q_PROPERTY(QStringList defaultSkippedTitleWords READ defaultSkippedTitleWords CONSTANT)
 
 public:
     explicit Backend(const QString &storagePath = {}, QObject *parent = nullptr, CredentialStore *credentials = nullptr);
@@ -35,14 +38,20 @@ public:
     QString licenseText() const;
     QStringList fonts() const;
     QStringList fieldColors() const;
+    QStringList skippedTitleWords() const { return m_skippedTitleWords; }
+    static QStringList defaultSkippedTitleWords();
 
     Q_INVOKABLE bool saveTheme(const QString &themeId);
+    Q_INVOKABLE bool saveSkippedTitleWords(const QString &text);
+    Q_INVOKABLE QString firstTitleWord(const QString &title, const QStringList &skippedWords) const;
     Q_INVOKABLE QStringList printerNames() const;
     Q_INVOKABLE bool savePrintSettings(double widthInches, double heightInches, const QString &printer, const QString &unit = QStringLiteral("in"));
     Q_INVOKABLE bool saveApiSettings(const QVariantMap &settings);
     Q_INVOKABLE bool saveSipSettings(const QVariantMap &settings);
     Q_INVOKABLE bool exportBranchConfig(const QUrl &url, const QStringList &branchIds);
-    Q_INVOKABLE bool importBranchConfig(const QUrl &url);
+    Q_INVOKABLE QVariantMap reviewBranchImport(const QUrl &url);
+    Q_INVOKABLE bool applyBranchImport(const QVariantList &choices, bool importTitleWords = false);
+    Q_INVOKABLE void cancelBranchImport();
     Q_INVOKABLE bool saveBranch(const QVariantMap &branch);
     Q_INVOKABLE bool removeBranch(const QString &branchId);
     Q_INVOKABLE bool saveTemplate(const QString &branchId, const QVariantMap &label);
@@ -61,21 +70,36 @@ signals:
     void sipSettingsChanged();
     void printSettingsChanged();
     void themeChanged();
+    void skippedTitleWordsChanged();
     void lookupChanged();
     void lookupFinished(const QVariantMap &item, const QString &error);
     void statusChanged();
 
 private:
-    bool commit(const QVariantList &branches, const QVariantMap &sipSettings, const QVariantMap &printSettings, const QString &themeId);
+    bool commit(const QVariantList &branches, const QVariantMap &sipSettings, const QVariantMap &printSettings,
+                const QString &themeId, const std::optional<QStringList> &skippedWords = std::nullopt);
     void report(const QString &message);
     QString validateTemplate(const QVariantMap &label) const;
     void completeLookup(const QVariantMap &item, const QString &message);
+    QString firstWordForItem(const QVariantMap &item) const;
     QString m_storagePath;
     CredentialStore &m_credentials;
     QVariantList m_branches;
+    struct ImportTemplate {
+        QString branch;
+        QVariantMap label;
+        bool duplicate;
+        bool canOverwrite;
+    };
+    std::optional<QVariantList> m_importSnapshot;
+    QList<ImportTemplate> m_importTemplates;
+    QStringList m_importEmptyBranches;
+    std::optional<QStringList> m_importSkippedTitleWords;
+    QStringList m_importTitleWordsSnapshot;
     QVariantMap m_item;
     QVariantMap m_sipSettings;
     QString m_themeId = "dracula";
+    QStringList m_skippedTitleWords = defaultSkippedTitleWords();
     QVariantMap m_printSettings{{"widthInches", 1.25}, {"heightInches", 1.0}, {"printer", ""}, {"unit", "in"}};
     QString m_password;
     bool m_passwordSet = false;

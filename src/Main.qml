@@ -21,6 +21,7 @@ ApplicationWindow {
     readonly property color foregroundColor: colors.text
     readonly property color secondaryColor: colors.secondary
     readonly property color selectionColor: colors.accent
+    readonly property color ruleOperatorColor: colors.ruleOperator
     readonly property color editColor: colors.edit
     readonly property color copyColor: colors.copy
     readonly property color dangerColor: colors.remove
@@ -40,6 +41,14 @@ ApplicationWindow {
     palette.toolTipText: foregroundColor
     Overlay.modal: Rectangle { color: "#a014151c" }
 
+    readonly property var fictionalLabelRecord: ({CS: "027.4794 ORL 2018", AJ: "The Branch Book", AB: "100012345", AQ: "MAIN", AP: "MAIN",
+        BG: "MAIN", CR: "NONFICTION", CK: "001", ZL: "STACKS", LOCATION: "STACKS", TYPE: "BOOK",
+        AUTHOR: "Garcia, Elena", "AUTHOR.last": "Garcia", "AUTHOR.first": "Elena", "AUTHOR.initial": "E", "AUTHOR.cutter": "GAR",
+        SUBJECT: "Jones, Isabel", "SUBJECT.last": "Jones", "SUBJECT.cutter": "JON",
+        "TITLE.first": backend.firstTitleWord("The Branch Book", backend.skippedTitleWords),
+        SERIES: "Library Stories", "SERIES.volume": "2", YEAR: "2018",
+        COPY: "1", ISSUE: "3", "AR.level": "4.2", "AR.points": "1"})
+
     property int mode: 0
     property int stage: 0
     property string branchId: ""
@@ -52,6 +61,7 @@ ApplicationWindow {
     readonly property int countFinished: results.filter(row => row.done).length
     property string currentBarcode: ""
     property string batchNote: ""
+    property string dismissedUpdate: ""
     readonly property var branch: backend.branches.find(entry => entry.id === branchId) || ({})
     readonly property var templates: branch.templates || []
     readonly property bool canReview: !batchBusy && results.length > 0 && results.every(row =>
@@ -566,8 +576,34 @@ ApplicationWindow {
             }
         }
 
+        Panel {
+            objectName: "releaseNotice"
+            visible: updates.latestVersion.length > 0 && updates.latestVersion !== win.dismissedUpdate
+            Layout.fillWidth: true
+            implicitHeight: releaseNoticeContent.implicitHeight + 16
+            RowLayout {
+                id: releaseNoticeContent
+                anchors.fill: parent
+                anchors.margins: 8
+                Label {
+                    Layout.fillWidth: true
+                    text: qsTr("Chiroprinter %1 is available.").arg(updates.latestVersion)
+                }
+                PrimaryButton {
+                    text: qsTr("View release")
+                    onClicked: Qt.openUrlExternally(updates.releaseUrl)
+                }
+                Button {
+                    objectName: "dismissReleaseNotice"
+                    text: qsTr("Dismiss")
+                    onClicked: win.dismissedUpdate = updates.latestVersion
+                }
+            }
+        }
+
         RowLayout {
             visible: win.mode === 2
+            Layout.fillWidth: true
             Label { text: qsTr("Branch") }
             ComboBox {
                 id: branchSelect
@@ -580,6 +616,15 @@ ApplicationWindow {
                 displayText: win.branch.name || qsTr("Choose a branch")
                 enabled: !win.batchBusy && win.mode !== 1
                 onActivated: win.selectBranch(currentValue)
+            }
+            Item { Layout.fillWidth: true }
+            TemplateTextField {
+                id: templateSearch
+                objectName: "templateSearch"
+                Layout.alignment: Qt.AlignVCenter
+                Layout.preferredWidth: 300
+                placeholderText: qsTr("Search templates")
+                Accessible.name: placeholderText
             }
         }
 
@@ -858,91 +903,218 @@ ApplicationWindow {
                             PrimaryButton { objectName: "newTemplate"; text: qsTr("New template"); enabled: !!win.branchId; onClicked: editor.edit(backend.newTemplate()) }
                         }
                         Caption {
+                            objectName: "templateInstructions"
+                            Layout.fillWidth: true
+                            text: qsTr("Create Multiple Templates, Set matching rules per template so only relevant templates appear")
+                        }
+                        Caption {
                             visible: win.templates.length === 0
                             Layout.fillWidth: true
                             text: win.branchId ? qsTr("Create a template for this branch.") : qsTr("Add a branch before creating templates.")
                         }
-                        ListView {
-                            id: templateGrid
+                        Caption {
+                            visible: win.templates.length > 0 && templateGrid.count === 0
+                            Layout.fillWidth: true
+                            text: qsTr("No templates match your search.")
+                        }
+                        RowLayout {
                             Layout.fillWidth: true
                             Layout.fillHeight: true
-                            readonly property real ruleWidth: Math.min(340, (width - 12) * 0.40)
-                            clip: true
-                            model: win.templates
-                            header: GridHeader {
-                                width: templateGrid.width - 12
-                                leading: qsTr("Template")
-                                middle: qsTr("Matching rule")
-                                middleWidth: templateGrid.ruleWidth
-                                actionWidth: 144
-                                visible: templateGrid.count > 0
-                                height: visible ? implicitHeight : 0
+                            spacing: 12
+                            ListView {
+                                id: templateGrid
+                                objectName: "templateGrid"
+                                Layout.fillWidth: true
+                                Layout.fillHeight: true
+                                property string previewTemplateId: ""
+                                readonly property var previewTemplate: (model || []).find(label => label.id === previewTemplateId)
+                                                                            || (model || [])[0] || ({})
+                                readonly property real ruleWidth: Math.min(340, (width - 12) * 0.40)
+                                clip: true
+                                headerPositioning: ListView.OverlayHeader
+                                model: {
+                                    const query = templateSearch.text.trim().toLocaleLowerCase()
+                                    return query ? win.templates.filter(label => label.name.toLocaleLowerCase().includes(query))
+                                                 : win.templates
+                                }
+                                header: GridHeader {
+                                    width: templateGrid.width - 12
+                                    z: 2
+                                    leading: qsTr("Template")
+                                    middle: qsTr("Matching rule")
+                                    middleWidth: templateGrid.ruleWidth
+                                    actionWidth: 144
+                                    visible: templateGrid.count > 0
+                                    height: visible ? implicitHeight : 0
+                                }
+                                delegate: GridRow {
+                                    id: templateRow
+                                    required property var modelData
+                                    required property int index
+                                    width: ListView.view.width - 12
+                                    height: Math.max(54, ruleCell.implicitHeight + 20)
+                                    alternate: index % 2 !== 0
+                                    border.color: modelData.id === templateGrid.previewTemplate.id ? win.selectionColor : win.gridColor
+                                    RowLayout {
+                                        anchors.fill: parent
+                                        spacing: 0
+                                        ItemDelegate {
+                                            id: previewChoice
+                                            objectName: "chooseTemplatePreview"
+                                            Layout.fillWidth: true
+                                            Layout.fillHeight: true
+                                            Layout.minimumWidth: 0
+                                            padding: 0
+                                            topInset: 1
+                                            bottomInset: 1
+                                            leftInset: 1
+                                            text: templateRow.modelData.name
+                                            Accessible.description: win.ruleSummary(templateRow.modelData)
+                                            onClicked: templateGrid.previewTemplateId = templateRow.modelData.id
+                                            background: Rectangle {
+                                                color: previewChoice.hovered || previewChoice.activeFocus
+                                                    ? win.activeColor : "transparent"
+                                            }
+                                            contentItem: RowLayout {
+                                                spacing: 0
+                                                Label {
+                                                    objectName: "templateNameCell"
+                                                    Layout.fillWidth: true
+                                                    Layout.minimumWidth: 0
+                                                    Layout.leftMargin: 12
+                                                    Layout.rightMargin: 12
+                                                    text: previewChoice.text
+                                                    elide: Text.ElideRight
+                                                    verticalAlignment: Text.AlignVCenter
+                                                    font.bold: true
+                                                }
+                                                GridDivider {}
+                                                Label {
+                                                    id: ruleCell
+                                                    objectName: "templateRuleCell"
+                                                    Layout.preferredWidth: templateGrid.ruleWidth - 24
+                                                    Layout.leftMargin: 12
+                                                    Layout.rightMargin: 12
+                                                    color: win.secondaryColor
+                                                    textFormat: Text.StyledText
+                                                    wrapMode: Text.Wrap
+                                                    text: win.ruleSummary(templateRow.modelData, true)
+                                                    Accessible.name: win.ruleSummary(templateRow.modelData)
+                                                }
+                                            }
+                                        }
+                                        GridDivider {}
+                                        ActionIcon {
+                                            objectName: "editTemplateIcon"
+                                            Layout.preferredWidth: 48
+                                            Layout.fillHeight: true
+                                            icon.source: "qrc:/pencil.svg"
+                                            icon.color: win.editColor
+                                            Accessible.name: qsTr("Edit template %1").arg(templateRow.modelData.name)
+                                            hint: qsTr("Edit template")
+                                            onClicked: editor.edit(templateRow.modelData)
+                                        }
+                                        GridDivider {}
+                                        ActionIcon {
+                                            objectName: "cloneTemplateIcon"
+                                            Layout.preferredWidth: 47
+                                            Layout.fillHeight: true
+                                            icon.source: "qrc:/copy.svg"
+                                            icon.color: win.copyColor
+                                            Accessible.name: qsTr("Clone template %1").arg(templateRow.modelData.name)
+                                            hint: qsTr("Clone template")
+                                            onClicked: { cloneDialog.label = templateRow.modelData; cloneDialog.open() }
+                                        }
+                                        GridDivider {}
+                                        ActionIcon {
+                                            objectName: "deleteTemplateIcon"
+                                            Layout.preferredWidth: 47
+                                            Layout.fillHeight: true
+                                            icon.source: "qrc:/trash.svg"
+                                            icon.color: win.dangerColor
+                                            Accessible.name: qsTr("Delete template %1").arg(templateRow.modelData.name)
+                                            hint: qsTr("Delete template")
+                                            onClicked: { deleteDialog.label = templateRow.modelData; deleteDialog.open() }
+                                        }
+                                    }
+                                }
+                                ScrollBar.vertical: ScrollBar {}
                             }
-                            delegate: GridRow {
-                                id: templateRow
-                                required property var modelData
-                                required property int index
-                                width: ListView.view.width - 12
-                                height: 54
-                                alternate: index % 2 !== 0
-                                RowLayout {
+                            Panel {
+                                id: templatePreviewPane
+                                objectName: "templatePreviewPane"
+                                Layout.preferredWidth: 190
+                                Layout.fillHeight: true
+                                visible: templateGrid.count > 0
+                                readonly property var label: templateGrid.previewTemplate
+                                readonly property var sampleLines: label.id ? backend.resolve(label, win.fictionalLabelRecord) : []
+                                readonly property var rendering: label.id
+                                    ? backend.preview(label, sampleLines, true) : ({})
+                                ColumnLayout {
                                     anchors.fill: parent
-                                    spacing: 0
-                                    Label {
+                                    anchors.margins: 12
+                                    Label { text: qsTr("Label preview"); font.bold: true }
+                                    Caption {
                                         Layout.fillWidth: true
-                                        Layout.leftMargin: 12
-                                        Layout.rightMargin: 12
-                                        text: templateRow.modelData.name
-                                        elide: Text.ElideRight
-                                        font.bold: true
+                                        text: templatePreviewPane.label.name || ""
                                     }
-                                    GridDivider {}
-                                    Label {
-                                        Layout.preferredWidth: templateGrid.ruleWidth - 24
-                                        Layout.leftMargin: 12
-                                        Layout.rightMargin: 12
-                                        color: win.secondaryColor
-                                        elide: Text.ElideRight
-                                        text: templateRow.modelData.matchCode
-                                            ? qsTr("%1 matches %2").arg(win.fieldName(templateRow.modelData.matchCode)).arg(templateRow.modelData.matchValue)
-                                            : qsTr("Available for all items")
-                                    }
-                                    GridDivider {}
-                                    ActionIcon {
-                                        objectName: "editTemplateIcon"
-                                        Layout.preferredWidth: 48
+                                    Caption { text: qsTr("Sample item") }
+                                    LabelPreview {
+                                        Layout.fillWidth: true
                                         Layout.fillHeight: true
-                                        icon.source: "qrc:/pencil.svg"
-                                        icon.color: win.editColor
-                                        Accessible.name: qsTr("Edit template %1").arg(templateRow.modelData.name)
-                                        hint: qsTr("Edit template")
-                                        onClicked: editor.edit(templateRow.modelData)
+                                        Layout.minimumWidth: 0
+                                        rendered: templatePreviewPane.rendering
+                                        labelWidth: templatePreviewPane.label.width || 0
+                                        labelHeight: templatePreviewPane.label.height || 0
                                     }
-                                    GridDivider {}
-                                    ActionIcon {
-                                        objectName: "cloneTemplateIcon"
-                                        Layout.preferredWidth: 47
-                                        Layout.fillHeight: true
-                                        icon.source: "qrc:/copy.svg"
-                                        icon.color: win.copyColor
-                                        Accessible.name: qsTr("Clone template %1").arg(templateRow.modelData.name)
-                                        hint: qsTr("Clone template")
-                                        onClicked: { cloneDialog.label = templateRow.modelData; cloneDialog.open() }
+                                    Caption {
+                                        Layout.fillWidth: true
+                                        visible: !!templatePreviewPane.label.id && !templatePreviewPane.rendering.fits
+                                        text: qsTr("Sample text does not fit.")
                                     }
-                                    GridDivider {}
-                                    ActionIcon {
-                                        objectName: "deleteTemplateIcon"
-                                        Layout.preferredWidth: 47
-                                        Layout.fillHeight: true
-                                        icon.source: "qrc:/trash.svg"
-                                        icon.color: win.dangerColor
-                                        Accessible.name: qsTr("Delete template %1").arg(templateRow.modelData.name)
-                                        hint: qsTr("Delete template")
-                                        onClicked: { deleteDialog.label = templateRow.modelData; deleteDialog.open() }
+                                    ListView {
+                                        objectName: "templatePreviewLegend"
+                                        Layout.fillWidth: true
+                                        Layout.preferredHeight: Math.min(contentHeight, 145)
+                                        Accessible.name: qsTr("Label lines")
+                                        clip: true
+                                        spacing: 6
+                                        model: templatePreviewPane.sampleLines
+                                        ScrollBar.vertical: ScrollBar {}
+                                        delegate: RowLayout {
+                                            id: legendLine
+                                            required property var modelData
+                                            required property int index
+                                            width: ListView.view.width - 12
+                                            Rectangle {
+                                                Layout.preferredWidth: 9
+                                                Layout.preferredHeight: 9
+                                                Layout.alignment: Qt.AlignTop
+                                                Layout.topMargin: 4
+                                                radius: 2
+                                                color: backend.fieldColors[legendLine.index % backend.fieldColors.length]
+                                                border.color: win.colors.outline
+                                            }
+                                            ColumnLayout {
+                                                Layout.fillWidth: true
+                                                spacing: 0
+                                                Label {
+                                                    Layout.fillWidth: true
+                                                    text: legendLine.modelData.code ? win.fieldName(legendLine.modelData.code) : qsTr("Fixed text")
+                                                    textFormat: Text.PlainText
+                                                    elide: Text.ElideRight
+                                                }
+                                                Caption {
+                                                    Layout.fillWidth: true
+                                                    text: legendLine.modelData.text.replace(/\s+/g, " ").trim() || qsTr("No sample value")
+                                                    textFormat: Text.PlainText
+                                                    elide: Text.ElideRight
+                                                }
+                                            }
+                                        }
                                     }
                                 }
                             }
-                            ScrollBar.vertical: ScrollBar {}
                         }
                     }
                 }
@@ -963,12 +1135,15 @@ ApplicationWindow {
                         Caption { Layout.fillWidth: true; text: qsTr("Each branch has its own templates. All branches use the shared Koha connection.") }
                         ListView {
                             id: branchGrid
+                            objectName: "branchGrid"
                             Layout.fillWidth: true
                             Layout.fillHeight: true
                             clip: true
+                            headerPositioning: ListView.OverlayHeader
                             model: backend.branches
                             header: GridHeader {
                                 width: branchGrid.width - 12
+                                z: 2
                                 leading: qsTr("Branch")
                                 actionWidth: 112
                                 visible: branchGrid.count > 0
@@ -1004,6 +1179,28 @@ ApplicationWindow {
     function dimensionsText(width, height) {
         const format = inches ? qsTr("%1 × %2 in") : qsTr("%1 × %2 mm")
         return format.arg(dimensionText(width, inches)).arg(dimensionText(height, inches))
+    }
+
+    function templateRules(label) {
+        if (label.matchRules)
+            return label.matchRules
+        return label.matchCode ? [{code: label.matchCode, value: label.matchValue || ""}] : []
+    }
+
+    function escapeStyledText(text) {
+        return text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
+    }
+
+    function ruleSummary(label, highlightOperators) {
+        const rules = templateRules(label).map(rule => qsTr("%1 matches %2").arg(fieldName(rule.code)).arg(rule.value))
+        if (!rules.length)
+            return qsTr("Available for all items")
+        const separator = label.matchMode === "and" ? qsTr(" and ") : qsTr(" or ")
+        if (!highlightOperators)
+            return rules.join(separator)
+        const operatorText = escapeStyledText(separator.trim().toUpperCase())
+        const styledSeparator = ' <font color="' + ruleOperatorColor + '"><b>' + operatorText + '</b></font><br>'
+        return rules.map(escapeStyledText).join(styledSeparator)
     }
 
     function fieldKey(text) {
@@ -1096,6 +1293,7 @@ ApplicationWindow {
             settingsTabs.currentIndex = 0
             apiEditor.load()
             printEditor.load()
+            titleWordsEditor.load()
             open()
         }
         contentItem: RowLayout {
@@ -1106,7 +1304,8 @@ ApplicationWindow {
                 Layout.preferredWidth: 158
                 Layout.preferredHeight: contentHeight
                 Layout.alignment: Qt.AlignTop
-                model: [qsTr("Koha API"), qsTr("Print settings"), qsTr("Share configuration"), qsTr("Appearance"), qsTr("About")]
+                model: [qsTr("Koha API"), qsTr("Print settings"), qsTr("Share configuration"), qsTr("Appearance"),
+                        qsTr("Skipped title words"), qsTr("About")]
                 delegate: NavigationButton {
                     required property int index
                     required property string modelData
@@ -1249,7 +1448,7 @@ ApplicationWindow {
                     }
                     Caption {
                         Layout.fillWidth: true
-                        text: qsTr("Import merges branches by name and keeps both versions when templates differ.")
+                        text: qsTr("Review incoming templates before importing. For a duplicate name, choose Skip, Overwrite, or Rename.")
                     }
                     Caption { Layout.fillWidth: true; text: settingsEditor.resultStatus; visible: text.length > 0 }
                     Item { Layout.fillHeight: true }
@@ -1307,29 +1506,75 @@ ApplicationWindow {
                     }
                 }
                 ColumnLayout {
+                    id: titleWordsEditor
+                    Layout.fillWidth: true
+                    Layout.fillHeight: true
+                    function load() { titleWordsInput.text = backend.skippedTitleWords.join("\n") }
+                    Connections {
+                        target: backend
+                        function onSkippedTitleWordsChanged() { titleWordsEditor.load() }
+                    }
+                    Caption {
+                        Layout.fillWidth: true
+                        text: qsTr("First word of title skips these words at the start of a title, regardless of capitalization. Enter one word per line, or separate words with commas.")
+                    }
+                    ScrollView {
+                        Layout.fillWidth: true
+                        Layout.fillHeight: true
+                        Layout.preferredHeight: 200
+                        TextArea {
+                            id: titleWordsInput
+                            objectName: "skippedTitleWordsInput"
+                            Accessible.name: qsTr("Skipped title words")
+                            selectByMouse: true
+                            wrapMode: TextEdit.Wrap
+                        }
+                    }
+                    Caption { Layout.fillWidth: true; text: settingsEditor.resultStatus; visible: text.length > 0 }
+                    RowLayout {
+                        Layout.fillWidth: true
+                        Button {
+                            text: qsTr("Restore default words")
+                            onClicked: titleWordsInput.text = backend.defaultSkippedTitleWords.join("\n")
+                        }
+                        Item { Layout.fillWidth: true }
+                        Button { text: qsTr("Close"); onClicked: settingsEditor.close() }
+                        PrimaryButton {
+                            objectName: "saveSkippedTitleWords"
+                            text: qsTr("Save")
+                            onClicked: {
+                                if (backend.saveSkippedTitleWords(titleWordsInput.text))
+                                    titleWordsEditor.load()
+                            }
+                        }
+                    }
+                }
+                ColumnLayout {
                     id: licensePage
                     readonly property var licenseLines: backend.licenseText.trim().split("\n")
                     Layout.fillWidth: true
                     RowLayout {
                         Layout.alignment: Qt.AlignHCenter
-                        Layout.topMargin: 8
-                        spacing: 4
-                        Label { text: qsTr("More Info:") }
-                        Button {
-                            id: projectLink
-                            readonly property url repository: "https://www.github.com/Ampleforth/Chiroprinter"
-                            text: "www.github.com/Ampleforth/Chiroprinter"
-                            Accessible.name: qsTr("Open Chiroprinter on GitHub")
-                            flat: true
-                            onClicked: Qt.openUrlExternally(repository)
-                            contentItem: Label {
-                                text: projectLink.text
-                                color: win.selectionColor
-                                font.underline: true
-                                horizontalAlignment: Text.AlignHCenter
-                                verticalAlignment: Text.AlignVCenter
-                            }
+                        spacing: 8
+                        Image {
+                            objectName: "aboutLogo"
+                            Layout.preferredWidth: 36
+                            Layout.preferredHeight: 36
+                            fillMode: Image.PreserveAspectFit
+                            source: "qrc:/chiroprinter.svg"
                         }
+                        Label {
+                            objectName: "aboutAppName"
+                            text: qsTr("Chiroprinter")
+                            font.pixelSize: 24
+                            font.bold: true
+                        }
+                    }
+                    Label {
+                        objectName: "aboutVersion"
+                        Layout.alignment: Qt.AlignHCenter
+                        Layout.bottomMargin: 8
+                        text: qsTr("Version %1").arg(updates.version)
                     }
                     Label {
                         Layout.fillWidth: true
@@ -1351,9 +1596,10 @@ ApplicationWindow {
                         wrapMode: Text.Wrap
                     }
                     ScrollView {
+                        objectName: "gplLicenseScroll"
                         Layout.fillWidth: true
                         Layout.fillHeight: true
-                        Layout.preferredHeight: 300
+                        Layout.preferredHeight: 240
                         contentWidth: availableWidth
                         clip: true
                         TextArea {
@@ -1367,6 +1613,53 @@ ApplicationWindow {
                             selectByMouse: true
                             wrapMode: TextEdit.Wrap
                             Accessible.name: qsTr("GPLv3 license text")
+                        }
+                    }
+                    RowLayout {
+                        Layout.fillWidth: true
+                        Button {
+                            objectName: "checkForUpdates"
+                            text: qsTr("Check for updates")
+                            enabled: !updates.checking
+                            onClicked: updates.check()
+                        }
+                        Caption {
+                            Layout.fillWidth: true
+                            text: updates.status
+                        }
+                        Button {
+                            visible: updates.latestVersion.length > 0
+                            text: qsTr("View release")
+                            onClicked: Qt.openUrlExternally(updates.releaseUrl)
+                        }
+                    }
+                    RowLayout {
+                        objectName: "aboutMoreInfo"
+                        Layout.alignment: Qt.AlignHCenter
+                        Layout.topMargin: 8
+                        spacing: 4
+                        Image {
+                            Layout.preferredWidth: 20
+                            Layout.preferredHeight: 20
+                            sourceSize: Qt.size(20, 20)
+                            fillMode: Image.PreserveAspectFit
+                            source: "qrc:/chiroprinter.svg"
+                        }
+                        Label { text: qsTr("More Info:") }
+                        Button {
+                            id: projectLink
+                            readonly property url repository: "https://www.github.com/Ampleforth/Chiroprinter"
+                            text: "www.github.com/Ampleforth/Chiroprinter"
+                            Accessible.name: qsTr("Open Chiroprinter on GitHub")
+                            flat: true
+                            onClicked: Qt.openUrlExternally(repository)
+                            contentItem: Label {
+                                text: projectLink.text
+                                color: win.selectionColor
+                                font.underline: true
+                                horizontalAlignment: Text.AlignHCenter
+                                verticalAlignment: Text.AlignVCenter
+                            }
                         }
                     }
                     Button {
@@ -1443,6 +1736,253 @@ ApplicationWindow {
         }
     }
 
+    component ImportLabelComparison: ColumnLayout {
+        id: comparison
+        required property var label
+        required property var sample
+        required property string heading
+        readonly property var rendering: label.width ? backend.preview(label, backend.resolve(label, sample), false) : ({})
+        Layout.fillWidth: true
+        Layout.fillHeight: true
+        Layout.minimumWidth: 0
+        Label { text: comparison.heading; font.bold: true }
+        Caption {
+            Layout.fillWidth: true
+            text: comparison.label.width ? win.dimensionsText(comparison.label.width, comparison.label.height) : ""
+        }
+        Caption {
+            Layout.fillWidth: true
+            visible: !!comparison.label.width
+            text: win.ruleSummary(comparison.label)
+        }
+        LabelPreview {
+            Layout.fillWidth: true
+            Layout.fillHeight: true
+            Layout.preferredHeight: 130
+            rendered: comparison.rendering
+            labelWidth: comparison.label.width || 0
+            labelHeight: comparison.label.height || 0
+        }
+        Caption {
+            Layout.fillWidth: true
+            visible: !!comparison.label.width && !comparison.rendering.fits
+            text: qsTr("Sample text does not fit.")
+        }
+    }
+
+    EditorDialog {
+        id: importReview
+        objectName: "importReview"
+        title: qsTr("Review template import")
+        width: Math.min(win.width - 48, 820)
+        height: Math.min(win.height - 48, rows.length ? 650 : 300)
+        property var rows: []
+        property int activeRow: -1
+        property int branchCount: 0
+        property bool addsBranches: false
+        property var skippedTitleWords: undefined
+        property string error: ""
+        readonly property var selected: rows[activeRow] || ({})
+        readonly property var sample: sampleFor(selected)
+        readonly property var actions: [
+            {code: "import", label: qsTr("Import")},
+            {code: "skip", label: qsTr("Skip")},
+            {code: "overwrite", label: qsTr("Overwrite")},
+            {code: "rename", label: qsTr("Rename")}
+        ]
+
+        function sampleFor(row) {
+            const record = Object.assign({}, win.fictionalLabelRecord)
+            const labels = [row.comparison, row.incoming]
+            for (const label of labels) {
+                if (!label || !label.lines)
+                    continue
+                for (const line of label.lines) {
+                    if (line.code && record[line.code] === undefined)
+                        record[line.code] = qsTr("Example")
+                }
+            }
+            return record
+        }
+
+        function review(url) {
+            const result = backend.reviewBranchImport(url)
+            if (!result.rows)
+                return
+            rows = result.rows
+            branchCount = result.branchCount
+            addsBranches = result.addsBranches
+            skippedTitleWords = result.skippedTitleWords
+            importSkippedWords.checked = false
+            error = ""
+            choices.clear()
+            for (const row of rows) {
+                choices.append({branchName: row.branchName, templateName: row.templateName,
+                    duplicate: row.duplicate, canOverwrite: row.canOverwrite,
+                    action: row.defaultAction, rename: ""})
+            }
+            const firstDuplicate = rows.findIndex(row => row.duplicate)
+            activeRow = firstDuplicate >= 0 ? firstDuplicate : rows.length ? 0 : -1
+            open()
+            if (activeRow >= 0)
+                templateImportList.positionViewAtIndex(activeRow, ListView.Contain)
+        }
+
+        function apply() {
+            const decisions = []
+            for (let i = 0; i < choices.count; ++i) {
+                const row = choices.get(i)
+                decisions.push({action: row.action, name: row.rename})
+            }
+            if (!backend.applyBranchImport(decisions, importSkippedWords.checked)) {
+                error = backend.status
+                return
+            }
+            if (!win.branchId && backend.branches.length)
+                win.selectBranch(backend.branches[0].id)
+            close()
+        }
+
+        onClosed: {
+            backend.cancelBranchImport()
+            rows = []
+            choices.clear()
+            activeRow = -1
+        }
+        ListModel { id: choices }
+        contentItem: ColumnLayout {
+            spacing: 10
+            Caption {
+                Layout.fillWidth: true
+                visible: choices.count > 0 || importReview.addsBranches
+                text: qsTr("%1 branch(es), %2 template(s) to review. Unchanged duplicates are skipped. Select a template to compare.")
+                    .arg(importReview.branchCount).arg(choices.count)
+            }
+            CheckBox {
+                id: importSkippedWords
+                objectName: "importSkippedTitleWords"
+                visible: importReview.skippedTitleWords !== undefined
+                text: qsTr("Import skipped title words")
+            }
+            Caption {
+                Layout.fillWidth: true
+                visible: importSkippedWords.visible
+                text: qsTr("Replaces the current skipped-word list with the one from this file.")
+            }
+            Caption {
+                Layout.fillWidth: true
+                visible: importSkippedWords.visible
+                maximumLineCount: 2
+                elide: Text.ElideRight
+                textFormat: Text.PlainText
+                text: importReview.skippedTitleWords === undefined ? ""
+                    : importReview.skippedTitleWords.join(", ") || qsTr("No skipped words")
+            }
+            ListView {
+                id: templateImportList
+                objectName: "templateImportList"
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+                Layout.minimumHeight: 78
+                visible: choices.count > 0
+                clip: true
+                model: choices
+                ScrollBar.vertical: ScrollBar {}
+                delegate: RowLayout {
+                    id: importRow
+                    required property int index
+                    required property string branchName
+                    required property string templateName
+                    required property bool duplicate
+                    required property bool canOverwrite
+                    required property string action
+                    required property string rename
+                    width: ListView.view.width - 12
+                    readonly property var actionOptions: importReview.actions.filter(option => {
+                        if (option.code === "overwrite")
+                            return canOverwrite
+                        if (option.code === "rename")
+                            return duplicate
+                        return option.code === "skip" || !duplicate
+                    })
+                    Button {
+                        Layout.fillWidth: true
+                        checked: importReview.activeRow === importRow.index
+                        text: qsTr("%1 — %2").arg(importRow.branchName).arg(importRow.templateName)
+                        onClicked: importReview.activeRow = importRow.index
+                        contentItem: Label {
+                            text: parent.text
+                            elide: Text.ElideRight
+                            verticalAlignment: Text.AlignVCenter
+                        }
+                    }
+                    ComboBox {
+                        objectName: "importTemplateAction"
+                        Layout.preferredWidth: 130
+                        model: importRow.actionOptions
+                        textRole: "label"
+                        valueRole: "code"
+                        currentIndex: importRow.actionOptions.findIndex(option => option.code === importRow.action)
+                        Accessible.name: qsTr("Import action for %1").arg(importRow.templateName)
+                        onActivated: {
+                            importReview.activeRow = importRow.index
+                            choices.setProperty(importRow.index, "action", currentValue)
+                        }
+                    }
+                    TextField {
+                        objectName: "importTemplateName"
+                        Layout.preferredWidth: 185
+                        visible: importRow.action === "rename"
+                        text: importRow.rename
+                        placeholderText: qsTr("New template name")
+                        Accessible.name: placeholderText
+                        onTextEdited: choices.setProperty(importRow.index, "rename", text)
+                    }
+                }
+            }
+            Caption {
+                Layout.fillWidth: true
+                visible: importReview.activeRow >= 0
+                text: qsTr("The previews use the same fictional item.")
+            }
+            Caption {
+                Layout.fillWidth: true
+                visible: !!importReview.selected.duplicate && !importReview.selected.canOverwrite
+                text: qsTr("Several existing templates have this name. Skip or rename the incoming template.")
+            }
+            RowLayout {
+                Layout.fillWidth: true
+                Layout.preferredHeight: 230
+                visible: importReview.activeRow >= 0
+                spacing: 20
+                ImportLabelComparison {
+                    objectName: "existingImportPreview"
+                    visible: !!importReview.selected.duplicate
+                    heading: importReview.selected.existing ? qsTr("Existing template") : qsTr("Earlier in this file")
+                    label: importReview.selected.comparison || ({})
+                    sample: importReview.sample
+                }
+                ImportLabelComparison {
+                    objectName: "incomingImportPreview"
+                    heading: qsTr("Incoming template")
+                    label: importReview.selected.incoming || ({})
+                    sample: importReview.sample
+                }
+            }
+            Caption { Layout.fillWidth: true; visible: text.length > 0; text: importReview.error }
+            RowLayout {
+                Layout.alignment: Qt.AlignRight
+                Button { text: qsTr("Cancel"); onClicked: importReview.close() }
+                PrimaryButton {
+                    objectName: "applyTemplateImport"
+                    text: qsTr("Import selected")
+                    enabled: choices.count > 0 || importReview.addsBranches || importSkippedWords.checked
+                    onClicked: importReview.apply()
+                }
+            }
+        }
+    }
+
     FileDialog {
         id: exportConfigDialog
         title: qsTr("Export branches and templates")
@@ -1457,8 +1997,7 @@ ApplicationWindow {
         title: qsTr("Import branches and templates")
         fileMode: FileDialog.OpenFile
         nameFilters: [qsTr("Chiroprinter configuration (*.json)")]
-        onAccepted: if (backend.importBranchConfig(selectedFile) && !win.branchId && backend.branches.length)
-            win.selectBranch(backend.branches[0].id)
+        onAccepted: importReview.review(selectedFile)
     }
 
     EditorDialog {
@@ -1557,19 +2096,52 @@ ApplicationWindow {
         title: draftId ? qsTr("Edit template") : qsTr("New template")
         property string draftId: ""
         property var sampleLines: []
-        readonly property var sampleRecord: Object.keys(backend.item).length ? backend.item
-            : ({CS: "027.4794 ORL 2018", AJ: "The Branch Book", AB: "100012345", AQ: "MAIN", AP: "MAIN",
-                BG: "MAIN", CR: "NONFICTION", CK: "001", ZL: "STACKS", LOCATION: "STACKS", TYPE: "BOOK",
-                AUTHOR: "Garcia, Elena", "AUTHOR.last": "Garcia", "AUTHOR.first": "Elena", "AUTHOR.initial": "E", "AUTHOR.cutter": "GAR",
-                SUBJECT: "Jones, Isabel", "SUBJECT.last": "Jones", "SUBJECT.cutter": "JON",
-                "TITLE.first": "The", SERIES: "Library Stories", "SERIES.volume": "2", YEAR: "2018",
-                COPY: "1", ISSUE: "3", "AR.level": "4.2", "AR.points": "1"})
-        readonly property var labelDraft: ({
-            id: draftId, name: templateName.text.trim(), width: Number(labelWidth.text) * (win.inches ? 25.4 : 1),
-            height: Number(labelHeight.text) * (win.inches ? 25.4 : 1),
-            centered: centered.checked, matchCode: win.fieldKey(matchCode.text), matchValue: matchValue.text.trim(),
-            lines: sampleLines
-        })
+        property var ruleDraft: []
+        property string ruleMode: "or"
+        readonly property var ruleFields: [
+            { label: qsTr("Select a field"), code: "" },
+            { label: qsTr("Item Type"), code: "TYPE" },
+            { label: qsTr("Shelving Location"), code: "LOCATION" },
+            { label: qsTr("Collection Code"), code: "CR" },
+            { label: qsTr("Custom Koha field"), code: "custom" }
+        ]
+
+        function addRule(code, value) {
+            const builtIn = ruleFields.some(field => field.code === code)
+            matchRows.append({fieldCode: builtIn ? code : "custom", customCode: builtIn ? "" : code,
+                              ruleValue: value})
+            refreshRules()
+        }
+
+        function refreshRules() {
+            const rules = []
+            for (let i = 0; i < matchRows.count; ++i) {
+                const row = matchRows.get(i)
+                if (row.fieldCode)
+                    rules.push({code: row.fieldCode === "custom" ? win.fieldKey(row.customCode) : row.fieldCode,
+                                value: row.ruleValue.trim()})
+            }
+            ruleDraft = rules
+        }
+
+        function changeRule(index, key, value) {
+            matchRows.setProperty(index, key, value)
+            refreshRules()
+        }
+
+        readonly property var sampleRecord: Object.keys(backend.item).length ? backend.item : win.fictionalLabelRecord
+        readonly property var labelDraft: {
+            const first = ruleDraft[0] || ({code: "", value: ""})
+            const label = {id: draftId, name: templateName.text.trim(),
+                width: Number(labelWidth.text) * (win.inches ? 25.4 : 1),
+                height: Number(labelHeight.text) * (win.inches ? 25.4 : 1),
+                centered: centered.checked, matchCode: first.code, matchValue: first.value, lines: sampleLines}
+            if (ruleDraft.length > 1 || ruleMode === "and" || (ruleDraft.length && !first.code)) {
+                label.matchRules = ruleDraft
+                label.matchMode = ruleMode
+            }
+            return label
+        }
         readonly property var rendered: backend.preview(labelDraft, backend.resolve(labelDraft, sampleRecord), true)
         readonly property var trimModes: ["", "firstChars", "lastChars", "beforeNth", "afterNth", "beforeLast", "afterLast"]
         readonly property var choices: ["", "CS", "AB", "AJ", "AUTHOR", "AUTHOR.last", "AUTHOR.first", "AUTHOR.initial",
@@ -1581,11 +2153,19 @@ ApplicationWindow {
             labelWidth.text = win.dimensionText(label.width, win.inches)
             labelHeight.text = win.dimensionText(label.height, win.inches)
             centered.checked = label.centered
-            matchCode.text = label.matchCode
-            matchValue.text = label.matchValue
+            ruleMode = label.matchMode === "and" ? "and" : "or"
+            matchRows.clear()
+            const savedRules = win.templateRules(label)
+            for (const rule of savedRules)
+                addRule(rule.code, rule.value)
+            if (savedRules.length === 0)
+                addRule("", "")
             builderRows.clear()
+            const defaultFont = backend.newTemplate().lines[0].font
             for (const line of label.lines) {
-                const entry = Object.assign({prefix: "", suffix: false, uppercase: false, trimMode: "", trimCount: 3, trimOccurrence: 1, trimDelimiter: ""}, line)
+                const entry = Object.assign({code: "", value: "", font: defaultFont, bold: false, split: false,
+                    prefix: "", suffix: false, uppercase: false, trimMode: "", trimCount: 3,
+                    trimOccurrence: 1, trimDelimiter: ""}, line)
                 if (entry.trimMode === "beforeFirst" || entry.trimMode === "afterFirst") {
                     entry.trimMode = entry.trimMode === "beforeFirst" ? "beforeNth" : "afterNth"
                     entry.trimOccurrence = 1
@@ -1618,6 +2198,7 @@ ApplicationWindow {
             fields.positionViewAtEnd()
         }
         ListModel { id: builderRows }
+        ListModel { id: matchRows }
         contentItem: ColumnLayout {
             spacing: 10
             RowLayout {
@@ -1630,13 +2211,104 @@ ApplicationWindow {
                 TemplateTextField { id: labelHeight; Layout.preferredWidth: 92; Accessible.name: (win.inches ? qsTr("Height (in)") : qsTr("Height (mm)")); inputMethodHints: Qt.ImhFormattedNumbersOnly }
                 TemplateCheckBox { id: centered; text: qsTr("Center text") }
             }
-            RowLayout {
+            Panel {
+                objectName: "matchingRulesPanel"
                 Layout.fillWidth: true
-                Label { text: qsTr("Match only when Koha field") }
-                TemplateTextField { id: matchCode; Layout.preferredWidth: 128; maximumLength: 48; placeholderText: "LOCATION"; Accessible.name: qsTr("Match Koha field") }
-                Label { text: qsTr("equals") }
-                TemplateTextField { id: matchValue; Layout.preferredWidth: 145; placeholderText: "MAIN"; Accessible.name: qsTr("Match value") }
-                Caption { Layout.fillWidth: true; text: qsTr("Leave both blank to offer this template for every item in the selected branch.") }
+                implicitHeight: ruleLayout.implicitHeight + 24
+                border.color: win.colors.outline
+                ColumnLayout {
+                    id: ruleLayout
+                    anchors.fill: parent
+                    anchors.margins: 12
+                    RowLayout {
+                        Layout.fillWidth: true
+                        Label { text: qsTr("Matching rules"); font.bold: true }
+                        TemplateComboBox {
+                            id: matchMode
+                            objectName: "matchRuleMode"
+                            Layout.minimumWidth: Math.max(152, implicitWidth)
+                            implicitContentWidthPolicy: ComboBox.WidestText
+                            Accessible.name: qsTr("Matching rules")
+                            textRole: "label"
+                            valueRole: "code"
+                            model: [{label: qsTr("Match any (OR)"), code: "or"},
+                                    {label: qsTr("Match all (AND)"), code: "and"}]
+                            currentIndex: editor.ruleMode === "and" ? 1 : 0
+                            onActivated: editor.ruleMode = currentValue
+                        }
+                        Item { Layout.fillWidth: true }
+                        Button {
+                            objectName: "addMatchRule"
+                            text: qsTr("Add rule")
+                            onClicked: {
+                                editor.addRule("", "")
+                                matchRuleList.positionViewAtEnd()
+                            }
+                        }
+                    }
+                    ListView {
+                        id: matchRuleList
+                        Layout.fillWidth: true
+                        Layout.preferredHeight: Math.min(contentHeight, 125)
+                        model: matchRows
+                        clip: true
+                        spacing: 4
+                        ScrollBar.vertical: ScrollBar {}
+                        delegate: RowLayout {
+                            id: matchRow
+                            required property int index
+                            required property string fieldCode
+                            required property string customCode
+                            required property string ruleValue
+                            width: ListView.view.width - 12
+                            TemplateComboBox {
+                                objectName: "matchRuleField"
+                                Layout.preferredWidth: 180
+                                textRole: "label"
+                                valueRole: "code"
+                                model: editor.ruleFields
+                                currentIndex: editor.ruleFields.findIndex(field => field.code === matchRow.fieldCode)
+                                Accessible.name: qsTr("Match Koha field")
+                                onActivated: {
+                                    if (currentValue === matchRow.fieldCode)
+                                        return
+                                    matchRows.set(matchRow.index, {fieldCode: currentValue, customCode: "", ruleValue: ""})
+                                    editor.refreshRules()
+                                }
+                            }
+                            TemplateTextField {
+                                visible: matchRow.fieldCode === "custom"
+                                Layout.preferredWidth: 128
+                                maximumLength: 48
+                                text: matchRow.customCode
+                                onTextEdited: editor.changeRule(matchRow.index, "customCode", text)
+                                Accessible.name: qsTr("Custom Koha field")
+                            }
+                            Label { text: qsTr("equals") }
+                            TemplateTextField {
+                                objectName: "manualMatchRuleValue"
+                                Layout.fillWidth: true
+                                enabled: !!matchRow.fieldCode
+                                text: matchRow.ruleValue
+                                placeholderText: qsTr("Match value")
+                                onTextEdited: editor.changeRule(matchRow.index, "ruleValue", text)
+                                Accessible.name: placeholderText
+                            }
+                            ActionIcon {
+                                Layout.preferredWidth: 34
+                                Layout.preferredHeight: 28
+                                icon.source: "qrc:/trash.svg"
+                                icon.color: win.dangerColor
+                                Accessible.name: qsTr("Remove matching rule")
+                                hint: qsTr("Remove matching rule")
+                                onClicked: {
+                                    matchRows.remove(matchRow.index)
+                                    editor.refreshRules()
+                                }
+                            }
+                        }
+                    }
+                }
             }
             RowLayout {
                 Layout.fillWidth: true
@@ -1663,6 +2335,7 @@ ApplicationWindow {
                             ScrollBar.vertical: ScrollBar {}
                             delegate: Panel {
                                 id: builderLine
+                                objectName: "templateBuilderLine"
                                 required property int index
                                 required property string code
                                 required property string value
@@ -1984,7 +2657,7 @@ ApplicationWindow {
                     model: [
                         {heading: qsTr("1. Connect to Koha"), body: qsTr("In Koha, enable RESTOAuth2ClientCredentials and create an API key under More → Manage API keys for an account with catalogue permissions. In Chiroprinter, open the Settings gear and choose Koha API. Enter the staff HTTPS base URL, client ID and client secret, then save. The secret stays in your system credential store. For legacy connections, open SIP settings from the Koha API page and enter the server, port, institution and account details.")},
                         {heading: qsTr("2. Add branches and configure printing"), body: qsTr("Under Branches, add one entry per Koha Home Library code. Use the short code as the branch name so scanned items find the right templates. Under Settings → Print settings, set the global units, preferred printer and default size for new templates. Stock defaults to 1.25 inches wide by 1 inch tall. Existing templates have their own dimensions. On Windows, install the printer driver and select the matching stock in the system print dialog.")},
-                        {heading: qsTr("3. Build a spine-label template"), body: qsTr("Open Templates, choose a branch, then select New template. Name the template and check its dimensions. Add lines containing fixed text or Koha fields such as call number, author cutter, series volume or Accelerated Reader level. Set each line’s font, size and capitalization. Use Trim to keep characters or text around a delimiter, and add a prefix or suffix if needed. The preview links each line to its output by color. Add a match rule if the template should appear only for a specific field value. Save the template. The pencil edits, the copy icon clones, and the trash can deletes after confirmation.")},
+                        {heading: qsTr("3. Build a spine-label template"), body: qsTr("Open Templates, choose a branch, then select New template. Name the template and check its dimensions. Add lines containing fixed text or Koha fields such as call number, author cutter, series volume or Accelerated Reader level. Set each line’s font, size and capitalization. Use Trim to keep characters or text around a delimiter, and add a prefix or suffix if needed. The preview links each line to its output by color. Choose Item Type, Shelving Location, or Collection Code and type the code. Add another rule if needed and choose whether any or all rules must match. Save the template. The pencil edits, the copy icon clones, and the trash can deletes after confirmation.")},
                         {heading: qsTr("4. Scan items and choose templates"), body: qsTr("Use a scanner in keyboard mode that sends Enter after each barcode, or type the barcode and press Enter. Auto-Query is on by default. It looks up each barcode as you add it and lets you pick templates directly on Scan. Turn Auto-Query off to queue barcodes and look them up together with Submit to Koha. Each result shows its Home Library and offers templates for that branch. If a result has no matching templates, check the branch code and template rules. Use the trash can to remove an item from the queue.")},
                         {heading: qsTr("5. Review and print"), body: qsTr("Select a template for every item, then open Review labels. Compare the preview with the stock and edit any label text that needs adjustment. Review edits affect only this batch. Select Print batch, confirm the printer and stock in the system dialog, and print. Choose New batch when you are ready to scan again.")},
                         {heading: qsTr("6. Share templates and change the appearance"), body: qsTr("In Settings → Share configuration, choose Export, check the branches to include, and save the JSON file. On another workstation, import it from the same screen and configure Koha and printing there. Settings → Appearance changes the theme for the current workstation. Dracula is the default, and Catppuccin Latte and Solarized Light are light options.")},

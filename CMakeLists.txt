@@ -17,6 +17,7 @@ file(GLOB chiroprinter_sources CONFIGURE_DEPENDS src/*.cpp src/*.h)
 list(REMOVE_ITEM chiroprinter_sources ${CMAKE_SOURCE_DIR}/src/main.cpp)
 add_library(chiroprinter_core STATIC ${chiroprinter_sources})
 target_include_directories(chiroprinter_core PUBLIC src)
+target_compile_definitions(chiroprinter_core PRIVATE CHIROPRINTER_VERSION="${PROJECT_VERSION}")
 target_link_libraries(chiroprinter_core PUBLIC
   Qt6::Core Qt6::Gui Qt6::Widgets Qt6::PrintSupport Qt6::Network Qt6::Qml Qt6::Quick Qt6::QuickControls2)
 if(WIN32)

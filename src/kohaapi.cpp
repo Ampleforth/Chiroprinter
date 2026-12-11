@@ -86,9 +86,6 @@ bool addMarc(QVariantMap &item, const QByteArray &body) {
     const auto title = stripPunctuation(get("245.a"));
     if (!title.isEmpty())
         item.insert("AJ", title);
-    const auto fullTitle = item.value("AJ").toString();
-    if (!fullTitle.isEmpty())
-        item.insert("TITLE.first", stripPunctuation(fullTitle.simplified().section(' ', 0, 0)));
     addName(item, "AUTHOR", get("100.a"));
     if (!item.contains("AUTHOR")) {
         const auto corporate = stripPunctuation(get("110.a"));

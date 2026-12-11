@@ -1,5 +1,6 @@
 #include <QDir>
 #include <QApplication>
+#include <QImage>
 #include <cmath>
 #include <QJSValue>
 #include <QPrintDialog>
@@ -9,6 +10,7 @@
 #include <QFile>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QPainter>
 #include <QLocalServer>
 #include <QLocalSocket>
 #include <QQmlApplicationEngine>
@@ -18,10 +20,12 @@
 #include <QQuickWindow>
 #include <QRegularExpression>
 #include <QTemporaryDir>
+#include <QtMath>
 #include <QtTest>
 
 #include "backend.h"
 #include "credentials.h"
+#include "releaseupdates.h"
 #include "theme.h"
 #include "translator.h"
 
@@ -53,6 +57,21 @@ bool write(const QString &path, const QByteArray &contents) {
 int lines(const QString &path) {
     QFile file(path);
     return file.open(QIODevice::ReadOnly) ? file.readAll().count('\n') : 0;
+}
+
+void respondToReleaseCheck(QTcpServer &server, const QByteArray &body, const QByteArray &status = "200 OK") {
+    QTRY_VERIFY(server.hasPendingConnections());
+    auto *socket = server.nextPendingConnection();
+    QByteArray request;
+    QTRY_VERIFY(([&] {
+        request += socket->readAll();
+        return request.endsWith("\r\n\r\n");
+    })());
+    QVERIFY(request.startsWith("GET /repos/Ampleforth/Chiroprinter/releases/latest "));
+    QVERIFY(!request.toLower().contains("\r\nauthorization:"));
+    socket->write("HTTP/1.1 " + status + "\r\nConnection: close\r\nContent-Type: application/json\r\nContent-Length: "
+                  + QByteArray::number(body.size()) + "\r\n\r\n" + body);
+    socket->disconnectFromHost();
 }
 
 // The window's item with this objectName. What a Repeater, ListView or Loader
@@ -195,6 +214,44 @@ class SpineLabelTests : public QObject {
 private slots:
     void initTestCase() { QQuickStyle::setStyle("Fusion"); }
 
+    void checksForNewReleases() {
+        QTcpServer server;
+        QVERIFY(server.listen(QHostAddress::LocalHost));
+        ReleaseUpdates updates(QUrl(QString("http://127.0.0.1:%1/repos/Ampleforth/Chiroprinter/releases/latest")
+                                       .arg(server.serverPort())));
+        updates.check();
+        QVERIFY(updates.checking());
+        respondToReleaseCheck(server, "{\"tag_name\":\"v999.10.0\",\"html_url\":\"https://example.invalid/other-project\"}");
+        QTRY_VERIFY(!updates.checking());
+        QCOMPARE(updates.latestVersion(), QString("999.10.0"));
+        QCOMPARE(updates.releaseUrl(), QUrl("https://github.com/Ampleforth/Chiroprinter/releases/tag/v999.10.0"));
+
+        for (const QByteArray &tag : {updates.version().toUtf8(), QByteArray("v0.0.0")}) {
+            updates.check();
+            respondToReleaseCheck(server, "{\"tag_name\":\"" + tag + "\"}");
+            QTRY_VERIFY(!updates.checking());
+            QVERIFY(updates.releaseUrl().isEmpty());
+            QCOMPARE(updates.status(), QString("Chiroprinter is up to date."));
+        }
+
+        updates.check();
+        respondToReleaseCheck(server, "{\"tag_name\":\"v999.10.0-beta.1\",\"prerelease\":true}");
+        QTRY_VERIFY(!updates.checking());
+        QVERIFY(updates.releaseUrl().isEmpty());
+
+        updates.check();
+        respondToReleaseCheck(server, "{}", "404 Not Found");
+        QTRY_VERIFY(!updates.checking());
+        QVERIFY(updates.releaseUrl().isEmpty());
+        QCOMPARE(updates.status(), QString("No public release was found on GitHub."));
+
+        updates.check();
+        respondToReleaseCheck(server, "{}");
+        QTRY_VERIFY(!updates.checking());
+        QVERIFY(updates.releaseUrl().isEmpty());
+        QCOMPARE(updates.status(), QString("GitHub returned an unrecognized release version."));
+    }
+
     void themeColorsHaveContrast() {
         QTemporaryDir dir;
         Backend backend(dir.filePath("settings.json"));
@@ -215,6 +272,9 @@ private slots:
                 QVERIFY(ratio(color("outline"), color(surface)) >= 3.0);
             }
             QVERIFY(ratio(color("highlightText"), color("accent")) >= 4.5);
+            const QColor operatorInk(color("ruleOperator").name());
+            QVERIFY(ratio(operatorInk, color("background")) >= 7.0);
+            QVERIFY(ratio(operatorInk, color("surface")) >= 7.0);
         }
     }
 
@@ -307,7 +367,7 @@ private slots:
         QCOMPARE(item.value("AUTHOR").toString(), QString("Adams, Beatrice"));
         QCOMPARE(item.value("AUTHOR.cutter").toString(), QString("ADA"));
         QCOMPARE(item.value("AUTHOR.initial").toString(), QString("B"));
-        QCOMPARE(item.value("TITLE.first").toString(), QString("The"));
+        QCOMPARE(item.value("TITLE.first").toString(), QString("kitchen"));
         QCOMPARE(item.value("SERIES.volume").toString(), QString("3"));
         QCOMPARE(item.value("SUBJECT.cutter").toString(), QString("COO"));
         QCOMPARE(item.value("AR.level").toString(), QString("4.2"));
@@ -356,6 +416,9 @@ private slots:
         QVERIFY(denied.status().contains("HTTP 403"));
         QVERIFY(!denied.status().contains("private details"));
 
+        const auto rule = QVariantMap{{"matchCode", "LOCATION"}, {"matchValue", "STACKS"}};
+        QCOMPARE(backend.matchingTemplates({rule}, {{"LOCATION", "stacks"}}).size(), 1);
+        QVERIFY(backend.matchingTemplates({rule}, {{"LOCATION", "DISPLAY"}}).isEmpty());
     }
 
     void sharesBranchesWithoutWorkstationSettings() {
@@ -394,20 +457,92 @@ private slots:
         auto local = destination.newTemplate();
         local.insert("name", "Fiction");
         QVERIFY(destination.saveTemplate(targetId, local));
-        QVERIFY(destination.importBranchConfig(exportUrl));
-        QVERIFY(destination.importBranchConfig(exportUrl));
+        const auto initial = destination.branches();
+        const auto localId = initial.first().toMap().value("templates").toList().first().toMap().value("id");
+        const auto review = destination.reviewBranchImport(exportUrl).value("rows").toList();
+        QCOMPARE(review.size(), 1);
+        QVERIFY(review.first().toMap().value("duplicate").toBool());
+        QVERIFY(review.first().toMap().value("canOverwrite").toBool());
+        QCOMPARE(review.first().toMap().value("defaultAction").toString(), QString("overwrite"));
+        QCOMPARE(review.first().toMap().value("comparison").toMap().value("width").toDouble(), 25.4);
+        QCOMPARE(review.first().toMap().value("incoming").toMap().value("width").toDouble(), 50.8);
+        QCOMPARE(destination.branches(), initial);
+        destination.cancelBranchImport();
+        QVERIFY(!destination.applyBranchImport({QVariantMap{{"action", "overwrite"}}}));
+        QCOMPARE(destination.branches(), initial);
+
+        QVERIFY(!destination.reviewBranchImport(exportUrl).isEmpty());
+        QVERIFY(destination.applyBranchImport({QVariantMap{{"action", "skip"}}}));
+        QCOMPARE(destination.branches(), initial);
+
+        QVERIFY(!destination.reviewBranchImport(exportUrl).isEmpty());
+        QVERIFY(!destination.applyBranchImport({QVariantMap{{"action", "rename"}, {"name", "  fiction "}}}));
+        QCOMPARE(destination.branches(), initial);
+        QVERIFY(destination.applyBranchImport({QVariantMap{{"action", "rename"}, {"name", "Imported fiction"}}}));
         QCOMPARE(destination.branches().size(), 1);
         const auto templates = destination.branches().first().toMap().value("templates").toList();
         QCOMPARE(templates.size(), 2);
         QCOMPARE(templates.at(0).toMap().value("width").toDouble(), 25.4);
         QCOMPARE(templates.at(1).toMap().value("width").toDouble(), 50.8);
+        QCOMPARE(templates.at(1).toMap().value("name").toString(), QString("Imported fiction"));
+
+        QVERIFY(!destination.reviewBranchImport(exportUrl).isEmpty());
+        QVERIFY(destination.applyBranchImport({QVariantMap{{"action", "overwrite"}}}));
+        const auto updated = destination.branches().first().toMap().value("templates").toList();
+        QCOMPARE(updated.size(), 2);
+        QCOMPARE(updated.at(0).toMap().value("width").toDouble(), 50.8);
+        QCOMPARE(updated.at(0).toMap().value("id"), localId);
+        QVERIFY(destination.reviewBranchImport(exportUrl).isEmpty());
+        QCOMPARE(destination.status(), QString("No changes to import."));
+        QCOMPARE(destination.branches().first().toMap().value("templates").toList(), updated);
+
+        Backend empty(dir.filePath("new.json"), nullptr, &credentials);
+        const auto newRows = empty.reviewBranchImport(exportUrl).value("rows").toList();
+        QCOMPARE(newRows.size(), 1);
+        QVERIFY(!newRows.first().toMap().value("duplicate").toBool());
+        QCOMPARE(newRows.first().toMap().value("defaultAction").toString(), QString("import"));
+        QVERIFY(empty.applyBranchImport({QVariantMap{{"action", "skip"}}}));
+        QVERIFY(empty.branches().isEmpty());
+        QVERIFY(!empty.reviewBranchImport(exportUrl).isEmpty());
+        QVERIFY(empty.applyBranchImport({QVariantMap{{"action", "import"}}}));
+        QCOMPARE(empty.branches().size(), 1);
         QVERIFY(destination.sipSettings().isEmpty());
         QCOMPARE(destination.printSettings().value("widthInches").toDouble(), 1.0);
         const auto invalid = dir.filePath("invalid.json");
         QVERIFY(write(invalid, "{\"format\":\"chiroprinter-branches\",\"version\":1,\"branches\":[{\"name\":\"Invalid\"}]}"));
         const auto before = destination.branches();
-        QVERIFY(!destination.importBranchConfig(QUrl::fromLocalFile(invalid)));
+        QVERIFY(destination.reviewBranchImport(QUrl::fromLocalFile(invalid)).isEmpty());
         QCOMPARE(destination.branches(), before);
+    }
+
+    void matchesMultipleRulesAndSharesMode() {
+        QTemporaryDir dir;
+        Backend source(dir.filePath("source.json"));
+        QVERIFY(source.saveBranch({{"name", "MAIN"}}));
+        const auto branchId = source.branches().first().toMap().value("id").toString();
+        auto label = source.newTemplate();
+        label.insert("name", "Multiple rules");
+        label.insert("matchRules", QVariantList{QVariantMap{{"code", "LOCATION"}, {"value", "NB"}},
+                                                QVariantMap{{"code", "TYPE"}, {"value", "BOOK"}}});
+        QCOMPARE(source.matchingTemplates({label}, {{"LOCATION", "nb"}, {"TYPE", "DVD"}}).size(), 1);
+        QCOMPARE(source.matchingTemplates({label}, {{"LOCATION", "FIC"}, {"TYPE", "BOOK"}}).size(), 1);
+        QVERIFY(source.matchingTemplates({label}, {{"LOCATION", "FIC"}, {"TYPE", "DVD"}}).isEmpty());
+        label.insert("matchMode", "and");
+        QVERIFY(source.matchingTemplates({label}, {{"LOCATION", "NB"}, {"TYPE", "DVD"}}).isEmpty());
+        QCOMPARE(source.matchingTemplates({label}, {{"LOCATION", "nb"}, {"TYPE", "book"}}).size(), 1);
+        QVERIFY(source.saveTemplate(branchId, label));
+
+        const auto url = QUrl::fromLocalFile(dir.filePath("export.json"));
+        QVERIFY(source.exportBranchConfig(url, {branchId}));
+        QFile file(url.toLocalFile());
+        QVERIFY(file.open(QIODevice::ReadOnly));
+        QCOMPARE(QJsonDocument::fromJson(file.readAll()).object().value("version").toInt(), 2);
+        Backend destination(dir.filePath("destination.json"));
+        QVERIFY(!destination.reviewBranchImport(url).isEmpty());
+        QVERIFY(destination.applyBranchImport({QVariantMap{{"action", "import"}}}));
+        const auto copy = destination.branches().first().toMap().value("templates").toList().first().toMap();
+        QCOMPARE(copy.value("matchRules"), label.value("matchRules"));
+        QCOMPARE(copy.value("matchMode").toString(), QString("and"));
     }
 
     void savesDefaultLabelStock() {
@@ -493,6 +628,59 @@ private slots:
         QCOMPARE(labels.first().toMap().value("id").toString(), QString("old"));
     }
 
+    void skipsAndSharesTitleWords() {
+        QTemporaryDir dir;
+        const auto path = dir.filePath("source.json");
+        Backend source(path);
+        const auto renderWord = [](const Backend &backend, const QString &title) {
+            const QVariantMap label{{"lines", QVariantList{QVariantMap{{"code", "TITLE.first"}}}}};
+            return backend.resolve(label, {{"AJ", title}}).first().toMap().value("text").toString();
+        };
+        QCOMPARE(renderWord(source, "“THE, A, An, of Spider-Man”"), QString("Spider-Man"));
+        QCOMPARE(renderWord(source, "Of An And"), QString());
+        QCOMPARE(renderWord(source, "An—Unexpected Journey"), QString("Unexpected"));
+        QCOMPARE(renderWord(source, "It"), QString("It"));
+        QVERIFY(source.saveSkippedTitleWords("THE, Adventures\n the"));
+        QCOMPARE(source.skippedTitleWords(), (QStringList{"the", "adventures"}));
+        QCOMPARE(renderWord(source, "The Adventures of a Cartographer"), QString("of"));
+        QCOMPARE(renderWord(source, "A River"), QString("A"));
+        Backend reopened(path);
+        QCOMPARE(reopened.skippedTitleWords(), source.skippedTitleWords());
+        QCOMPARE(renderWord(reopened, "The Adventures of a Cartographer"), QString("of"));
+        const QVariantMap rule{{"matchCode", "TITLE.first"}, {"matchValue", "of"}};
+        QCOMPARE(reopened.matchingTemplates({rule}, {{"AJ", "The Adventures of a Cartographer"}}).size(), 1);
+        QVERIFY(source.saveBranch({{"name", "MAIN"}}));
+        const auto branchId = source.branches().first().toMap().value("id").toString();
+        const auto url = QUrl::fromLocalFile(dir.filePath("shared.json"));
+        QVERIFY(source.exportBranchConfig(url, {branchId}));
+
+        Backend destination(dir.filePath("destination.json"));
+        const auto defaults = destination.skippedTitleWords();
+        auto review = destination.reviewBranchImport(url);
+        QCOMPARE(review.value("skippedTitleWords").toStringList(), source.skippedTitleWords());
+        QVERIFY(destination.applyBranchImport({}, false));
+        QCOMPARE(destination.branches().size(), 1);
+        QCOMPARE(destination.skippedTitleWords(), defaults);
+
+        review = destination.reviewBranchImport(url);
+        QVERIFY(review.value("rows").toList().isEmpty());
+        QVERIFY(destination.applyBranchImport({}, true));
+        QCOMPARE(destination.skippedTitleWords(), source.skippedTitleWords());
+        QVERIFY(destination.reviewBranchImport(url).isEmpty());
+
+        const auto legacyPath = dir.filePath("legacy.json");
+        QVERIFY(write(legacyPath, R"({"format":"chiroprinter-branches","version":1,"branches":[{"name":"EAST","templates":[]}]})"));
+        review = destination.reviewBranchImport(QUrl::fromLocalFile(legacyPath));
+        QVERIFY(!review.isEmpty());
+        QVERIFY(!review.contains("skippedTitleWords"));
+        QVERIFY(destination.applyBranchImport({}, true));
+        QCOMPARE(destination.skippedTitleWords(), source.skippedTitleWords());
+        QVERIFY(destination.saveSkippedTitleWords(""));
+        Backend emptyList(dir.filePath("destination.json"));
+        QVERIFY(emptyList.skippedTitleWords().isEmpty());
+        QCOMPARE(renderWord(emptyList, "The River"), QString("The"));
+    }
+
     void resolvesAndPrintsReviewedLabel() {
         QTemporaryDir dir;
         MemoryCredentials credentials;
@@ -500,10 +688,54 @@ private slots:
         auto label = backend.newTemplate();
         auto lines = backend.resolve(label, {{"CS", "641.5 ADA"}});
         QCOMPARE(lines.at(0).toMap().value("text").toString(), QString("641.5\nADA"));
-        QVERIFY(backend.preview(label, lines, false).value("fits").toBool());
+        const auto preview = [&](const QVariantMap &stock, const QVariantList &text) {
+            return backend.preview(stock, text, false);
+        };
+        auto shortStock = label;
+        shortStock.insert("height", 10.0);
+        const auto shortPreview = preview(shortStock, lines);
+        QVERIFY(shortPreview.value("fits").toBool());
+        const auto imageUrl = shortPreview.value("image").toString().toLatin1();
+        const auto image = QImage::fromData(QByteArray::fromBase64(imageUrl.mid(imageUrl.indexOf(',') + 1)));
+        QVERIFY(!image.isNull());
+        int firstInkRow = image.height();
+        int firstInkColumn = image.width();
+        for (int y = 0; y < image.height(); ++y) {
+            for (int x = 0; x < image.width(); ++x) {
+                if (qGray(image.pixel(x, y)) < 128) {
+                    firstInkColumn = qMin(firstInkColumn, x);
+                    firstInkRow = qMin(firstInkRow, y);
+                }
+            }
+        }
+        const int sideInset = qCeil(image.width() * (25.4 / 8) / label.value("width").toDouble());
+        QVERIFY(firstInkColumn >= sideInset && firstInkColumn < image.width());
+        QVERIFY(firstInkRow < sideInset);
+
+        auto wrapped = lines.at(0).toMap();
+        wrapped.insert("text", "WWWWWW WWWWWW");
+        auto explicitBreak = wrapped;
+        explicitBreak.insert("text", "WWWWWW\nWWWWWW");
+        const auto wrappedPreview = preview(label, {wrapped});
+        QVERIFY(wrappedPreview.value("fits").toBool());
+        QCOMPARE(wrappedPreview.value("image"), preview(label, {explicitBreak}).value("image"));
+        auto compact = lines.at(0).toMap();
+        const QString fiveLines = "A\ny\nÁ\nA\ny";
+        compact.insert("text", fiveLines);
+        QImage referenceSize(381, 400, QImage::Format_RGB32);
+        QPainter reference(&referenceSize);
+        QFont font(compact.value("font").toString());
+        font.setPixelSize(qRound(compact.value("points").toDouble() * 25.4 / 72 * 12));
+        reference.setFont(font);
+        const int previousHeight = reference.boundingRect(QRect(39, 0, 303, 400),
+            Qt::AlignLeft | Qt::AlignTop | Qt::TextWordWrap, fiveLines).height();
+        reference.end();
+        auto tightStock = label;
+        tightStock.insert("height", (previousHeight - 1) / 12.0);
+        QVERIFY(preview(tightStock, {compact}).value("fits").toBool());
         auto overflow = lines.at(0).toMap();
-        overflow.insert("text", QString(400, 'W'));
-        QVERIFY(!backend.preview(label, {overflow}, false).value("fits").toBool());
+        overflow.insert("text", QString(20, 'W'));
+        QVERIFY(!preview(label, {overflow}).value("fits").toBool());
 #ifdef Q_OS_LINUX
         const auto pdfPath = dir.filePath("label.pdf");
         QTimer finishDialog;
@@ -512,7 +744,7 @@ private slots:
                 if (auto *dialog = qobject_cast<QPrintDialog *>(widget); dialog && dialog->isVisible()) {
                     dialog->printer()->setOutputFormat(QPrinter::PdfFormat);
                     dialog->printer()->setOutputFileName(pdfPath);
-                    dialog->printer()->setPageMargins(QMarginsF(), QPageLayout::Millimeter);
+                    dialog->printer()->setPageMargins(QMarginsF(0, 1, 0, 1), QPageLayout::Millimeter);
                     finishDialog.stop();
                     dialog->QDialog::done(QDialog::Accepted);
                     return;
@@ -737,6 +969,10 @@ private slots:
         Theme theme(dir.path());
         MemoryCredentials credentials;
         Backend backend(dir.filePath("libraries.json"), nullptr, &credentials);
+        QTcpServer releaseServer;
+        QVERIFY(releaseServer.listen(QHostAddress::LocalHost));
+        ReleaseUpdates updates(QUrl(QString("http://127.0.0.1:%1/repos/Ampleforth/Chiroprinter/releases/latest")
+                                       .arg(releaseServer.serverPort())));
 
         QQmlApplicationEngine engine;
         QStringList warnings;
@@ -747,6 +983,7 @@ private slots:
         engine.rootContext()->setContextProperty("translator", &translator);
         engine.rootContext()->setContextProperty("theme", &theme);
         engine.rootContext()->setContextProperty("backend", &backend);
+        engine.rootContext()->setContextProperty("updates", &updates);
         engine.load(QUrl("qrc:/Main.qml"));
         QVERIFY(!engine.rootObjects().isEmpty());
         auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
@@ -798,9 +1035,12 @@ private slots:
         QTest::keyClick(window, Qt::Key_Escape);
         QTRY_VERIFY(!help->property("visible").toBool());
 
+        QVERIFY(window->setProperty("mode", 2));
+        auto *templateInstructions = item(window->contentItem(), "templateInstructions");
+        QVERIFY(templateInstructions && templateInstructions->isVisible());
         QVERIFY(backend.saveBranch({{"name", "MAIN"}}));
         QVERIFY(window->setProperty("branchId", backend.branches().first().toMap().value("id")));
-        QVERIFY(window->setProperty("mode", 2));
+        QVERIFY(templateInstructions->isVisible());
         QVERIFY(branchSelect->isVisible());
         press("openHelp");
         QTRY_VERIFY(help->property("opened").toBool());
@@ -817,7 +1057,7 @@ private slots:
         QTRY_VERIFY(settings->property("opened").toBool());
         auto *settingsTabs = item(window->contentItem(), "settingsTabs");
         QVERIFY(settingsTabs);
-        QCOMPARE(settingsTabs->property("count").toInt(), 5);
+        QCOMPARE(settingsTabs->property("count").toInt(), 6);
         QVERIFY(settingsTabs->setProperty("currentIndex", 3));
         auto *appearanceTheme = item(window->contentItem(), "appearanceTheme");
         QVERIFY(appearanceTheme);
@@ -829,6 +1069,10 @@ private slots:
         QVERIFY(backend.saveTheme("dracula"));
         QTRY_COMPARE(window->color(), QColor("#282a36"));
         QVERIFY(settingsTabs->setProperty("currentIndex", 4));
+        const auto *wordsInput = item(window->contentItem(), "skippedTitleWordsInput");
+        QVERIFY(wordsInput && wordsInput->isVisible());
+        QVERIFY(wordsInput->property("text").toString().split('\n').contains("the"));
+        QVERIFY(settingsTabs->setProperty("currentIndex", 5));
         auto *licenseText = item(window->contentItem(), "gplLicenseText");
         QVERIFY(licenseText);
         QVERIFY(licenseText->property("text").toString().contains("Preamble"));
@@ -836,6 +1080,19 @@ private slots:
         QVERIFY(licenseHeading);
         QCOMPARE(licenseHeading->property("text").toString(), QString("GNU GENERAL PUBLIC LICENSE"));
         QCOMPARE(licenseHeading->property("horizontalAlignment").toInt(), int(Qt::AlignHCenter));
+        const auto *aboutLogo = item(window->contentItem(), "aboutLogo");
+        const auto *aboutName = item(window->contentItem(), "aboutAppName");
+        const auto *aboutVersion = item(window->contentItem(), "aboutVersion");
+        const auto *licenseScroll = item(window->contentItem(), "gplLicenseScroll");
+        const auto *moreInfo = item(window->contentItem(), "aboutMoreInfo");
+        QVERIFY(aboutLogo && aboutName && aboutVersion && licenseScroll && moreInfo);
+        const auto sceneTop = [](const QQuickItem *entry) { return entry->mapToScene(QPointF{}).y(); };
+        QTRY_VERIFY(aboutLogo->x() + aboutLogo->width() <= aboutName->x());
+        QTRY_VERIFY(sceneTop(aboutVersion) >= sceneTop(aboutLogo) + aboutLogo->height());
+        QCOMPARE(aboutVersion->property("text").toString(), QString("Version %1").arg(updates.version()));
+        QTRY_VERIFY(aboutVersion->y() < licenseHeading->y());
+        QTRY_VERIFY(licenseHeading->y() < licenseScroll->y());
+        QTRY_VERIFY(moreInfo->y() >= licenseScroll->y() + licenseScroll->height());
         QVERIFY(settingsTabs->setProperty("currentIndex", 2));
         press("chooseExportBranches");
         auto *picker = window->findChild<QObject *>("exportBranchPicker");
@@ -845,8 +1102,10 @@ private slots:
         press("clearExportBranches");
         QTRY_VERIFY(picker->property("selected").value<QJSValue>().toVariant().toList().isEmpty());
         QQuickItem *choice = nullptr;
-        QTRY_VERIFY((choice = item(window->contentItem(), "exportBranchCheckbox")) && choice->isVisible());
-        press("exportBranchCheckbox");
+        QTRY_VERIFY((choice = item(window->contentItem(), "exportBranchCheckbox")) && choice->isVisible()
+                    && choice->width() > 0 && choice->height() > 0);
+        choice->forceActiveFocus();
+        QTest::keyClick(window, Qt::Key_Space);
         QTRY_COMPARE(picker->property("selected").value<QJSValue>().toVariant().toList().size(), 1);
         QVERIFY(QMetaObject::invokeMethod(picker, "close"));
         QTRY_VERIFY(!picker->property("visible").toBool());
@@ -872,6 +1131,41 @@ private slots:
         auto *editor = window->findChild<QObject *>("templateEditor");
         QVERIFY(editor);
         QTRY_VERIFY(editor->property("opened").toBool());
+        auto *ruleField = item(window->contentItem(), "matchRuleField");
+        auto *manualValue = item(window->contentItem(), "manualMatchRuleValue");
+        auto *matchingRulesPanel = item(window->contentItem(), "matchingRulesPanel");
+        QVERIFY(ruleField && manualValue && matchingRulesPanel && matchingRulesPanel->isVisible());
+        QCOMPARE(ruleField->property("currentValue").toString(), QString());
+        QTcpServer ruleServer;
+        QVERIFY(ruleServer.listen(QHostAddress::LocalHost));
+        QVERIFY(backend.saveApiSettings({{"url", QString("http://127.0.0.1:%1").arg(ruleServer.serverPort())},
+                                         {"clientId", "test"}, {"secret", "test"}}));
+        QVERIFY(ruleField->setProperty("currentIndex", 2));
+        QVERIFY(QMetaObject::invokeMethod(ruleField, "activated", Q_ARG(int, 2)));
+        QTRY_VERIFY(manualValue->isEnabled());
+        QCOMPARE(ruleField->property("currentValue").toString(), QString("LOCATION"));
+        manualValue->forceActiveFocus();
+        QTest::keyClick(window, Qt::Key_A, Qt::ControlModifier);
+        QTest::keyClick(window, Qt::Key_F);
+        QTest::keyClick(window, Qt::Key_I);
+        QTest::keyClick(window, Qt::Key_C);
+        QCOMPARE(editor->property("labelDraft").value<QJSValue>().toVariant().toMap().value("matchValue").toString(), QString("fic"));
+        const QVariant secondCode = QString("LOCATION"), secondValue = QString("NB");
+        QVERIFY(QMetaObject::invokeMethod(editor, "addRule", Q_ARG(QVariant, secondCode), Q_ARG(QVariant, secondValue)));
+        auto *modeChoice = item(window->contentItem(), "matchRuleMode");
+        QVERIFY(modeChoice);
+        QCOMPARE(modeChoice->property("currentValue").toString(), QString("or"));
+        QVERIFY(modeChoice->width() >= modeChoice->implicitWidth());
+        QVERIFY(modeChoice->setProperty("currentIndex", 1));
+        QVERIFY(QMetaObject::invokeMethod(modeChoice, "activated", Q_ARG(int, 1)));
+        const auto draft = editor->property("labelDraft").value<QJSValue>().toVariant().toMap();
+        QCOMPARE(draft.value("matchMode").toString(), QString("and"));
+        QCOMPARE(draft.value("matchRules").toList().size(), 2);
+        QVERIFY(!ruleServer.hasPendingConnections());
+        QVERIFY(QMetaObject::invokeMethod(editor, "close"));
+        QTRY_VERIFY(!editor->property("visible").toBool());
+        press("newTemplate");
+        QTRY_VERIFY(editor->property("opened").toBool());
         auto *name = item(window->contentItem(), "templateName");
         QVERIFY(name);
         QVERIFY(name->setProperty("text", "Test spine label"));
@@ -890,9 +1184,19 @@ private slots:
         QCOMPARE(lines.at(1).toMap().value("value").toString(), QString("fic"));
 
         QTRY_VERIFY(!editor->property("visible").toBool());
+        QVERIFY(templateInstructions->isVisible());
         press("editTemplateIcon");
         QTRY_VERIFY(editor->property("opened").toBool());
         QCOMPARE(item(window->contentItem(), "templateName")->property("text").toString(), QString("Test spine label"));
+        QVERIFY(QMetaObject::invokeMethod(editor, "close"));
+        QTRY_VERIFY(!editor->property("visible").toBool());
+
+        auto importedLabel = saved.first().toMap();
+        importedLabel.insert("lines", QVariantList{QVariantMap{{"code", "CS"}, {"points", 10}}});
+        QVERIFY(QMetaObject::invokeMethod(editor, "edit", Q_ARG(QVariant, QVariant(importedLabel))));
+        QQuickItem *importedLine = nullptr;
+        QTRY_VERIFY((importedLine = item(window->contentItem(), "templateBuilderLine")) && importedLine->isVisible());
+        QCOMPARE(importedLine->property("code").toString(), QString("CS"));
         QVERIFY(QMetaObject::invokeMethod(editor, "close"));
         QTRY_VERIFY(!editor->property("visible").toBool());
 
@@ -906,6 +1210,131 @@ private slots:
             QTRY_VERIFY(!dialog->property("visible").toBool());
         }
         QCOMPARE(backend.branches().first().toMap().value("templates").toList(), saved);
+        auto incoming = saved.first().toMap();
+        incoming.insert("width", 38.1);
+        auto newImport = backend.newTemplate();
+        newImport.insert("name", "New import template");
+        const QVariantMap incomingBranch{{"name", "MAIN"}, {"templates", QVariantList{saved.first(), incoming, newImport}}};
+        const auto importPath = dir.filePath("incoming.json");
+        QVERIFY(write(importPath, QJsonDocument::fromVariant(QVariantMap{{"format", "chiroprinter-branches"},
+            {"version", 1}, {"branches", QVariantList{incomingBranch}},
+            {"skippedTitleWords", QStringList{"adventures"}}}).toJson()));
+        const auto localTitleWords = backend.skippedTitleWords();
+        auto *review = window->findChild<QObject *>("importReview");
+        QVERIFY(review);
+        const QVariant url = QUrl::fromLocalFile(importPath);
+        QVERIFY(QMetaObject::invokeMethod(review, "review", Q_ARG(QVariant, url)));
+        QTRY_VERIFY(review->property("opened").toBool());
+        const auto *importWords = item(window->contentItem(), "importSkippedTitleWords");
+        QVERIFY(importWords && importWords->isVisible());
+        QVERIFY(!importWords->property("checked").toBool());
+        auto *importList = item(window->contentItem(), "templateImportList");
+        QVERIFY(importList);
+        QCOMPARE(importList->property("count").toInt(), 2);
+        auto *existingPreview = item(window->contentItem(), "existingImportPreview");
+        auto *incomingPreview = item(window->contentItem(), "incomingImportPreview");
+        QVERIFY(existingPreview && existingPreview->isVisible());
+        QVERIFY(incomingPreview && incomingPreview->isVisible());
+        auto *oldImage = item(existingPreview, "labelPreviewImage");
+        auto *newImage = item(incomingPreview, "labelPreviewImage");
+        QVERIFY(oldImage && newImage);
+        QTRY_VERIFY(oldImage->property("source").toUrl().scheme() == "data");
+        QTRY_VERIFY(newImage->property("source").toUrl().scheme() == "data");
+        QVERIFY(oldImage->property("source") != newImage->property("source"));
+        const QQuickItem *action = nullptr;
+        QTRY_VERIFY((action = item(window->contentItem(), "importTemplateAction")) && action->isVisible());
+        QCOMPARE(action->property("currentValue").toString(), QString("overwrite"));
+        QCOMPARE(backend.branches().first().toMap().value("templates").toList(), saved);
+        press("applyTemplateImport");
+        QTRY_VERIFY(!review->property("visible").toBool());
+        QCOMPARE(backend.skippedTitleWords(), localTitleWords);
+        const auto applied = backend.branches().first().toMap().value("templates").toList();
+        QCOMPARE(applied.size(), 2);
+        QCOMPARE(applied.first().toMap().value("width").toDouble(), 38.1);
+        QCOMPARE(applied.first().toMap().value("id"), saved.first().toMap().value("id"));
+        QCOMPARE(applied.last().toMap().value("name").toString(), QString("New import template"));
+        const auto mainId = window->property("branchId").toString();
+        QVERIFY(backend.removeTemplate(mainId, applied.last().toMap().value("id").toString()));
+        QVERIFY(backend.saveTemplate(mainId, saved.first().toMap()));
+        QCOMPARE(backend.branches().first().toMap().value("templates").toList(), saved);
+        auto *templateSearch = item(window->contentItem(), "templateSearch");
+        auto *templateGrid = item(window->contentItem(), "templateGrid");
+        QVERIFY(templateSearch && templateGrid && templateSearch->isVisible());
+        QCOMPARE(templateSearch->parentItem(), branchSelect->parentItem());
+        QVERIFY(qAbs(templateSearch->x() + templateSearch->width() - templateSearch->parentItem()->width()) <= 1);
+        QVERIFY(qAbs(templateSearch->y() + templateSearch->height() / 2
+                     - branchSelect->y() - branchSelect->height() / 2) <= 1);
+        QVERIFY(templateSearch->setProperty("text", "unknown template"));
+        QTRY_COMPARE(templateGrid->property("count").toInt(), 0);
+        QVERIFY(templateSearch->setProperty("text", "  SPINE  "));
+        QTRY_COMPARE(templateGrid->property("count").toInt(), 1);
+        QVERIFY(templateSearch->setProperty("text", QString()));
+        auto *templatePreviewPane = item(window->contentItem(), "templatePreviewPane");
+        QVERIFY(templatePreviewPane && templatePreviewPane->isVisible());
+        const auto *legend = item(templatePreviewPane, "templatePreviewLegend");
+        QVERIFY(legend);
+        QTRY_COMPARE(legend->property("count").toInt(), 2);
+        const auto *samplePreview = item(templatePreviewPane, "labelPreviewImage");
+        QVERIFY(samplePreview);
+        QTRY_VERIFY(samplePreview->property("source").toUrl().scheme() == "data");
+        const auto originalPreview = samplePreview->property("source");
+        auto alternatePreview = backend.newTemplate();
+        alternatePreview.insert("name", "Alternate preview");
+        alternatePreview.insert("matchRules", QVariantList{QVariantMap{{"code", "TYPE"}, {"value", "BOOK"}}});
+        QVERIFY(backend.saveTemplate(mainId, alternatePreview));
+        QTRY_COMPARE(templateGrid->property("count").toInt(), 2);
+        const auto alternateId = backend.branches().first().toMap().value("templates").toList().last().toMap().value("id").toString();
+        QQuickItem *secondRow = nullptr;
+        QVERIFY(QMetaObject::invokeMethod(templateGrid, "itemAtIndex", Q_RETURN_ARG(QQuickItem *, secondRow), Q_ARG(int, 1)));
+        QVERIFY(secondRow);
+        const auto *alternateRule = item(secondRow, "templateRuleCell");
+        QVERIFY(alternateRule);
+        QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier,
+                          alternateRule->mapToScene(alternateRule->boundingRect().center()).toPoint());
+        QTRY_COMPARE(templateGrid->property("previewTemplateId").toString(), alternateId);
+        QTRY_COMPARE(legend->property("count").toInt(), 1);
+        QTRY_VERIFY(samplePreview->property("source") != originalPreview);
+        QQuickItem *firstRow = nullptr;
+        QVERIFY(QMetaObject::invokeMethod(templateGrid, "itemAtIndex", Q_RETURN_ARG(QQuickItem *, firstRow), Q_ARG(int, 0)));
+        QVERIFY(firstRow);
+        const auto *originalName = item(firstRow, "templateNameCell");
+        QVERIFY(originalName);
+        QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier,
+                          originalName->mapToScene(originalName->boundingRect().center()).toPoint());
+        QTRY_COMPARE(templateGrid->property("previewTemplateId").toString(), saved.first().toMap().value("id").toString());
+        QTRY_COMPARE(legend->property("count").toInt(), 2);
+        QTRY_COMPARE(samplePreview->property("source"), originalPreview);
+        QVERIFY(backend.removeTemplate(mainId, alternateId));
+        auto *ruleCell = item(window->contentItem(), "templateRuleCell");
+        QVERIFY(ruleCell);
+        QCOMPARE(ruleCell->property("text").toString(), QString("Available for all items"));
+        const auto originalLabel = saved.first().toMap();
+        auto labelWithRules = originalLabel;
+        labelWithRules.insert("matchMode", "and");
+        labelWithRules.insert("matchRules", QVariantList{
+            QVariantMap{{"code", "LOCATION"}, {"value", "NB"}},
+            QVariantMap{{"code", "TYPE"}, {"value", "BOOK"}},
+            QVariantMap{{"code", "CR"}, {"value", "<FIC&>"}}});
+        QVERIFY(backend.saveTemplate(window->property("branchId").toString(), labelWithRules));
+        QTRY_VERIFY((ruleCell = item(window->contentItem(), "templateRuleCell")));
+        QTRY_COMPARE(ruleCell->property("lineCount").toInt(), 3);
+        const auto operatorColor = [&] { return window->property("ruleOperatorColor").value<QColor>().name(); };
+        const QString darkAccent = operatorColor();
+        const auto styledRule = [&](const QString &op) {
+            const auto separator = QString(" <font color=\"%1\"><b>%2</b></font><br>").arg(operatorColor(), op);
+            return QStringList{"Shelving location matches NB", "Item type matches BOOK", "Collection (CR) matches &lt;FIC&amp;&gt;"}.join(separator);
+        };
+        QCOMPARE(ruleCell->property("text").toString(),
+                 styledRule("AND"));
+        QTRY_VERIFY(ruleCell->parentItem()->height() > 54);
+        labelWithRules.insert("matchMode", "or");
+        QVERIFY(backend.saveTemplate(window->property("branchId").toString(), labelWithRules));
+        QVERIFY(backend.saveTheme("catppuccin-latte"));
+        QTRY_VERIFY(operatorColor() != darkAccent);
+        QTRY_VERIFY((ruleCell = item(window->contentItem(), "templateRuleCell"))
+                    && ruleCell->property("text").toString() == styledRule("OR"));
+        QVERIFY(backend.saveTheme("dracula"));
+        QVERIFY(backend.saveTemplate(window->property("branchId").toString(), originalLabel));
         const auto mainTemplate = saved.first().toMap().value("id");
         QVERIFY(backend.saveBranch({{"name", "EAST"}}));
         const auto eastBranch = backend.branches().last().toMap().value("id").toString();
@@ -1008,6 +1437,37 @@ private slots:
         QCOMPARE(window->property("queued").value<QJSValue>().toVariant().toList().size(), 2);
         QCOMPARE(window->property("results").value<QJSValue>().toVariant().toList().size(), 2);
         QVERIFY(!window->property("canReview").toBool());
+
+        for (int i = 0; i < 24; ++i) {
+            QVERIFY(backend.saveBranch({{"name", QString("Branch %1").arg(i)}}));
+            auto label = backend.newTemplate();
+            label.insert("name", QString("Template %1").arg(i));
+            QVERIFY(backend.saveTemplate(eastBranch, label));
+        }
+        const auto verifyPinnedHeader = [&](QQuickItem *grid) {
+            QVERIFY(grid && grid->isVisible());
+            auto *header = grid->property("headerItem").value<QQuickItem *>();
+            QVERIFY(header && header->isVisible());
+            QVERIFY(QMetaObject::invokeMethod(grid, "positionViewAtEnd"));
+            QTRY_VERIFY(grid->property("contentY").toDouble() > header->height());
+            QTRY_VERIFY(qAbs(header->mapToItem(grid, QPointF()).y()) <= 1);
+        };
+        verifyPinnedHeader(item(window->contentItem(), "branchGrid"));
+        QVERIFY(window->setProperty("mode", 2));
+        verifyPinnedHeader(templateGrid);
+
+        press("openSettings");
+        QTRY_VERIFY(settings->property("opened").toBool());
+        QVERIFY(settingsTabs->setProperty("currentIndex", 5));
+        const auto *releaseNotice = item(window->contentItem(), "releaseNotice");
+        QVERIFY(releaseNotice && !releaseNotice->isVisible());
+        press("checkForUpdates");
+        respondToReleaseCheck(releaseServer, "{\"tag_name\":\"v999.10.0\"}");
+        QTRY_VERIFY(releaseNotice->isVisible());
+        QVERIFY(QMetaObject::invokeMethod(settings, "close"));
+        QTRY_VERIFY(!settings->property("visible").toBool());
+        press("dismissReleaseNotice");
+        QTRY_VERIFY(!releaseNotice->isVisible());
 
         QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join('\n')));
         QCoreApplication::removeTranslator(&translator);

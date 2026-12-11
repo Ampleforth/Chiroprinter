@@ -11,13 +11,15 @@
 #include <QUrl>
 
 #include "backend.h"
+#include "releaseupdates.h"
 #include "theme.h"
 #include "translator.h"
 
 int main(int argc, char *argv[]) {
     QApplication app(argc, argv);
+    ReleaseUpdates updates;
     app.setApplicationName("Chiroprinter");
-    app.setApplicationVersion("1.0.0");
+    app.setApplicationVersion(updates.version());
 
     // Matches the window to chiroprinter.desktop, so the compositor (Wayland app_id)
     // and the launcher pick up the installed icon. The compiled-in copy covers
@@ -40,9 +42,11 @@ int main(int argc, char *argv[]) {
     engine.rootContext()->setContextProperty("translator", &translator);
     engine.rootContext()->setContextProperty("theme", &theme);
     engine.rootContext()->setContextProperty("backend", &backend);
+    engine.rootContext()->setContextProperty("updates", &updates);
     engine.load(QUrl("qrc:/Main.qml"));
     if (engine.rootObjects().isEmpty())
         return 1;
+    QTimer::singleShot(0, &updates, &ReleaseUpdates::check);
 
     // `omarchy agent look app` runs the app offscreen with these set, to see
     // the window without a display: size it to OMARCHY_LOOK_SIZE when given,
