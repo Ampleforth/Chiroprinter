@@ -814,7 +814,11 @@ private slots:
         QVERIFY(settingsTabs->setProperty("currentIndex", 3));
         auto *licenseText = item(window->contentItem(), "gplLicenseText");
         QVERIFY(licenseText);
-        QVERIFY(licenseText->property("text").toString().contains("GNU GENERAL PUBLIC LICENSE"));
+        QVERIFY(licenseText->property("text").toString().contains("Preamble"));
+        const auto *licenseHeading = item(window->contentItem(), "gplLicenseHeading");
+        QVERIFY(licenseHeading);
+        QCOMPARE(licenseHeading->property("text").toString(), QString("GNU GENERAL PUBLIC LICENSE"));
+        QCOMPARE(licenseHeading->property("horizontalAlignment").toInt(), int(Qt::AlignHCenter));
         QVERIFY(settingsTabs->setProperty("currentIndex", 2));
         press("chooseExportBranches");
         auto *picker = window->findChild<QObject *>("exportBranchPicker");

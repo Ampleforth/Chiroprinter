@@ -1268,10 +1268,26 @@ ApplicationWindow {
                     }
                 }
                 ColumnLayout {
+                    id: licensePage
+                    readonly property var licenseLines: backend.licenseText.trim().split("\n")
                     Layout.fillWidth: true
                     Label {
                         Layout.fillWidth: true
                         text: qsTr("Chiroprinter is licensed under the GNU General Public License version 3 (GPLv3).")
+                        wrapMode: Text.Wrap
+                    }
+                    Label {
+                        objectName: "gplLicenseHeading"
+                        Layout.fillWidth: true
+                        text: licensePage.licenseLines[0] || ""
+                        horizontalAlignment: Text.AlignHCenter
+                        wrapMode: Text.Wrap
+                        font.bold: true
+                    }
+                    Label {
+                        Layout.fillWidth: true
+                        text: (licensePage.licenseLines[1] || "").trim()
+                        horizontalAlignment: Text.AlignHCenter
                         wrapMode: Text.Wrap
                     }
                     ScrollView {
@@ -1282,7 +1298,11 @@ ApplicationWindow {
                         clip: true
                         TextArea {
                             objectName: "gplLicenseText"
-                            text: backend.licenseText
+                            text: licensePage.licenseLines.slice(2).join("\n").trim()
+                            topPadding: 10
+                            bottomPadding: 10
+                            leftPadding: 12
+                            rightPadding: 12
                             readOnly: true
                             selectByMouse: true
                             wrapMode: TextEdit.Wrap
