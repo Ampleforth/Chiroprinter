@@ -198,7 +198,7 @@ Backend::Backend(const QString &storagePath, QObject *parent, CredentialStore *c
 
 QString Backend::licenseText() const {
     QFile license(":/LICENSE");
-    if (!license.open(QIODevice::ReadOnly))
+    if (!license.open(QIODevice::ReadOnly | QIODevice::Text))
         return {};
     return QString::fromUtf8(license.readAll());
 }
