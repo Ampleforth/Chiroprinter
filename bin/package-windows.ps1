@@ -48,13 +48,12 @@ try {
 
 Copy-Item LICENSE (Join-Path $package "LICENSE-Chiroprinter.txt")
 Copy-Item THIRD-PARTY-NOTICES (Join-Path $package "THIRD-PARTY-NOTICES.txt")
-$source = Join-Path $package "Chiroprinter-Source.zip"
-& git archive --format=zip "--output=$source" HEAD
-if ($LASTEXITCODE -ne 0) { throw "Could not create the matching Chiroprinter source archive." }
+$revision = & git rev-parse --verify HEAD
+if ($LASTEXITCODE -ne 0) { throw "Could not determine the matching Chiroprinter source revision." }
 foreach ($license in @("LGPL-3.0-only.txt", "GPL-3.0-only.txt")) {
     Invoke-WebRequest "https://raw.githubusercontent.com/qt/qtbase/v6.8.3/LICENSES/$license" -OutFile (Join-Path $package $license)
 }
-@'
+@"
 Chiroprinter 1.0.0 for Windows x64
 
 Extract this folder and open Chiroprinter.exe. Keep the DLLs and subfolders
@@ -65,13 +64,15 @@ App settings are stored for the current user. Koha secrets are stored in
 Windows Credential Manager. To share branches and templates, use
 Settings > Share configuration.
 
-Chiroprinter is licensed under GPLv3. Its corresponding source is included
-as Chiroprinter-Source.zip. Qt 6.8.3 is dynamically linked under LGPL v3.
+Chiroprinter is licensed under GPLv3. Download the corresponding source for this build:
+https://github.com/Ampleforth/Chiroprinter/archive/$revision.zip
+
+Qt 6.8.3 is dynamically linked under LGPL v3.
 Corresponding Qt source, including Qt Base, Declarative, and SVG:
 https://download.qt.io/archive/qt/6.8/6.8.3/submodules/
 You can replace the Qt libraries with compatible builds. See the included
 license texts for terms.
-'@ | Set-Content (Join-Path $package "Read me.txt") -Encoding utf8
+"@ | Set-Content (Join-Path $package "Read me.txt") -Encoding utf8
 
 # Run the deployed application without a development Qt on PATH.
 $smoke = Join-Path $outputPath "smoke.png"
@@ -100,7 +101,7 @@ try {
 
 # Check the staged runtime for unexpected local artifacts and the app's embedded URLs.
 $unexpected = Get-ChildItem $package -Recurse -File | Where-Object {
-    $_.Name -match '^(libraries\.json|NOTES\.md)$' -or $_.Extension -match '^\.(pdb|xlsx|pem|key)$'
+    $_.Name -match '^(libraries\.json|NOTES\.md|Chiroprinter-Source\.zip)$' -or $_.Extension -match '^\.(pdb|xlsx|pem|key)$'
 }
 if ($unexpected) { throw "Unexpected local data in the portable package." }
 $bytes = [IO.File]::ReadAllBytes($app)

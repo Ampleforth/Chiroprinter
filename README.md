@@ -86,4 +86,4 @@ The packaging script bundles the Qt runtime, verifies that the executable is x64
 
 ## License
 
-Chiroprinter is licensed under the GNU General Public License version 3. See [LICENSE](LICENSE) and [THIRD-PARTY-NOTICES](THIRD-PARTY-NOTICES). The portable ZIP includes the corresponding Chiroprinter source.
+Chiroprinter is licensed under the GNU General Public License version 3. See [LICENSE](LICENSE) and [THIRD-PARTY-NOTICES](THIRD-PARTY-NOTICES). The **Source code** downloads on each release page provide the corresponding Chiroprinter source alongside the portable Windows ZIP.
