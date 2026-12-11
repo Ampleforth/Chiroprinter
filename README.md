@@ -29,7 +29,7 @@ Koha API lookup uses the item barcode and the linked bibliographic record. If a 
 
 ## Create branch templates
 
-Open **Templates**, select a branch, and choose **New template**. You can search templates by name. Click a template name or any of its matching rules to see a sample label and its color-coded line legend. Use the pencil to edit, the copy icon to clone to another branch, and the trash icon to delete.
+Open **Templates**, select a branch, and choose **New template**. Branches and templates are listed alphabetically. You can search templates by name. Click a template name or any of its matching rules to see a sample label and its color-coded line legend. Use the pencil to edit, the copy icon to clone to another branch, and the trash icon to delete.
 
 ![Fictional branch templates showing matching rules and a sample label for 1984](docs/screenshots/templates.png)
 
@@ -51,7 +51,7 @@ Open **Templates**, select a branch, and choose **New template**. You can search
 
 ![Editable label previews for 1984, Fahrenheit 451, and The Giver](docs/screenshots/review-labels.png)
 
-Previews and printouts use a 1/8-inch inset at the top, left, and right. The printer controls the printable area and label feed. Chiroprinter checks whether the black marks fit that area at their actual print size. If text would be clipped, the message identifies the label and shows the required and available dimensions.
+**Use printer margins** is on by default in **Settings → Print settings**. The printer sets the margins and label feed. Previews show the template before the printer’s margins are applied. Turn the option off for a 1/16-inch top inset and 1/8-inch side insets. Chiroprinter sends the labels at their actual size, and the driver may clip text outside its printable area.
 
 | Shortcut | Action |
 | --- | --- |

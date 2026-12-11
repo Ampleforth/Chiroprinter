@@ -685,6 +685,8 @@ private slots:
         QTemporaryDir dir;
         MemoryCredentials credentials;
         Backend backend(dir.filePath("libraries.json"), nullptr, &credentials);
+        QVERIFY(backend.printSettings().value("usePrinterMargins").toBool());
+        QVERIFY(backend.savePrintSettings(1.25, 1, {}, "in", false));
         auto label = backend.newTemplate();
         auto lines = backend.resolve(label, {{"CS", "641.5 ADA"}});
         QCOMPARE(lines.at(0).toMap().value("text").toString(), QString("641.5\nADA"));
@@ -695,23 +697,32 @@ private slots:
         shortStock.insert("height", 15.0);
         const auto shortPreview = preview(shortStock, lines);
         QVERIFY(shortPreview.value("fits").toBool());
-        const auto imageUrl = shortPreview.value("image").toString().toLatin1();
-        const auto image = QImage::fromData(QByteArray::fromBase64(imageUrl.mid(imageUrl.indexOf(',') + 1)));
+        const auto previewImage = [](const QVariantMap &result) {
+            const auto imageUrl = result.value("image").toString().toLatin1();
+            return QImage::fromData(QByteArray::fromBase64(imageUrl.mid(imageUrl.indexOf(',') + 1)));
+        };
+        const auto image = previewImage(shortPreview);
         QVERIFY(!image.isNull());
-        int firstInkRow = image.height();
-        int firstInkColumn = image.width();
-        for (int y = 0; y < image.height(); ++y) {
-            for (int x = 0; x < image.width(); ++x) {
-                if (qGray(image.pixel(x, y)) < 128) {
-                    firstInkColumn = qMin(firstInkColumn, x);
-                    firstInkRow = qMin(firstInkRow, y);
+        const auto inkOrigin = [](const QImage &picture) {
+            QPoint origin(picture.width(), picture.height());
+            for (int y = 0; y < picture.height(); ++y) {
+                for (int x = 0; x < picture.width(); ++x) {
+                    if (qGray(picture.pixel(x, y)) < 128) {
+                        origin.setX(qMin(origin.x(), x));
+                        origin.setY(qMin(origin.y(), y));
+                    }
                 }
             }
-        }
+            return origin;
+        };
+        const auto appOrigin = inkOrigin(image);
+        const auto driverImage = previewImage(backend.preview(shortStock, lines, false, true));
+        QCOMPARE(driverImage.size(), image.size());
+        const auto driverOrigin = inkOrigin(driverImage);
         const int sideInset = qCeil(image.width() * (25.4 / 8) / label.value("width").toDouble());
-        const int topInset = qCeil(image.height() * (25.4 / 8) / shortStock.value("height").toDouble());
-        QVERIFY(firstInkColumn >= sideInset && firstInkColumn < image.width());
-        QVERIFY(firstInkRow >= topInset && firstInkRow < image.height());
+        const int topInset = qCeil(image.height() * (25.4 / 16) / shortStock.value("height").toDouble());
+        QVERIFY(appOrigin.x() < image.width() && appOrigin.y() < image.height());
+        QCOMPARE(appOrigin - driverOrigin, QPoint(sideInset, topInset));
 
         auto wrapped = lines.at(0).toMap();
         wrapped.insert("text", "WWWWWW WWWWWW");
@@ -773,26 +784,20 @@ private slots:
 
         simulatedStock = QPageSize(QSizeF(18, 19), QPageSize::Millimeter, "Small label", QPageSize::ExactMatch);
         simulatedMargins = QMarginsF(4, 4, 3, 1);
-        auto shortLine = lines.first().toMap();
-        shortLine.insert("text", "I");
-        shortLine.insert("points", 6);
-        const QVariantMap shortJob{{"label", label}, {"lines", QVariantList{shortLine}}};
-        pdfPath = dir.filePath("fits-actual-printable-area.pdf");
-        finishDialog.start(25);
-        QVERIFY2(backend.printBatch({shortJob}), qPrintable(backend.status()));
-        QVERIFY(QFileInfo(pdfPath).size() > 0);
-
         auto wideLine = lines.first().toMap();
         wideLine.insert("text", "WWWWWW");
         const QVariantList wideLines{wideLine};
         QVERIFY(preview(label, wideLines).value("fits").toBool());
         const QVariantMap wideJob{{"label", label}, {"lines", wideLines}};
-        pdfPath = dir.filePath("clipped.pdf");
-        finishDialog.start(25);
-        QVERIFY(!backend.printBatch({shortJob, wideJob}));
-        QVERIFY(backend.status().startsWith("Label 2 would be clipped."));
-        QVERIFY(backend.status().contains("The printer reports"));
-        QVERIFY(!QFile::exists(pdfPath));
+        for (const bool printerMargins : {false, true}) {
+            QVERIFY(backend.savePrintSettings(1.25, 1, {}, "in", printerMargins));
+            pdfPath = dir.filePath(printerMargins ? "driver-margins.pdf" : "app-margins.pdf");
+            finishDialog.start(25);
+            QVERIFY2(backend.printBatch({job, wideJob}), qPrintable(backend.status()));
+            QFile smallPdf(pdfPath);
+            QVERIFY(smallPdf.open(QIODevice::ReadOnly));
+            QVERIFY(smallPdf.readAll().contains("/Count 2"));
+        }
 #endif
     }
 
@@ -1141,7 +1146,11 @@ private slots:
         auto *units = item(window->contentItem(), "stockUnits");
         auto *width = item(window->contentItem(), "stockWidth");
         auto *height = item(window->contentItem(), "stockHeight");
-        QVERIFY(units && width && height);
+        auto *printerMargins = item(window->contentItem(), "usePrinterMargins");
+        QVERIFY(units && width && height && printerMargins);
+        QVERIFY(printerMargins->property("checked").toBool());
+        press("usePrinterMargins");
+        QVERIFY(!printerMargins->property("checked").toBool());
         QCOMPARE(width->property("text").toString(), QString("1.25"));
         QVERIFY(units->setProperty("currentIndex", 1));
         QVERIFY(QMetaObject::invokeMethod(units, "activated", Q_ARG(int, 1)));
@@ -1152,6 +1161,8 @@ private slots:
         QVERIFY(QMetaObject::invokeMethod(savePrintSettings, "clicked"));
         QTRY_VERIFY(!settings->property("visible").toBool());
         QCOMPARE(backend.printSettings().value("unit").toString(), QString("mm"));
+        Backend reopened(dir.filePath("libraries.json"), nullptr, &credentials);
+        QVERIFY(!reopened.printSettings().value("usePrinterMargins").toBool());
         QCOMPARE(backend.newTemplate().value("width").toDouble(), 31.75);
 
 
@@ -1312,20 +1323,23 @@ private slots:
         QVERIFY(backend.saveTemplate(mainId, alternatePreview));
         QTRY_COMPARE(templateGrid->property("count").toInt(), 2);
         const auto alternateId = backend.branches().first().toMap().value("templates").toList().last().toMap().value("id").toString();
-        QQuickItem *secondRow = nullptr;
-        QVERIFY(QMetaObject::invokeMethod(templateGrid, "itemAtIndex", Q_RETURN_ARG(QQuickItem *, secondRow), Q_ARG(int, 1)));
-        QVERIFY(secondRow);
-        const auto *alternateRule = item(secondRow, "templateRuleCell");
+        QQuickItem *firstRow = nullptr;
+        QVERIFY(QMetaObject::invokeMethod(templateGrid, "itemAtIndex", Q_RETURN_ARG(QQuickItem *, firstRow), Q_ARG(int, 0)));
+        QVERIFY(firstRow);
+        const auto *alternateName = item(firstRow, "templateNameCell");
+        QVERIFY(alternateName);
+        QCOMPARE(alternateName->property("text").toString(), QString("Alternate preview"));
+        const auto *alternateRule = item(firstRow, "templateRuleCell");
         QVERIFY(alternateRule);
         QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier,
                           alternateRule->mapToScene(alternateRule->boundingRect().center()).toPoint());
         QTRY_COMPARE(templateGrid->property("previewTemplateId").toString(), alternateId);
         QTRY_COMPARE(legend->property("count").toInt(), 1);
         QTRY_VERIFY(samplePreview->property("source") != originalPreview);
-        QQuickItem *firstRow = nullptr;
-        QVERIFY(QMetaObject::invokeMethod(templateGrid, "itemAtIndex", Q_RETURN_ARG(QQuickItem *, firstRow), Q_ARG(int, 0)));
-        QVERIFY(firstRow);
-        const auto *originalName = item(firstRow, "templateNameCell");
+        QQuickItem *secondRow = nullptr;
+        QVERIFY(QMetaObject::invokeMethod(templateGrid, "itemAtIndex", Q_RETURN_ARG(QQuickItem *, secondRow), Q_ARG(int, 1)));
+        QVERIFY(secondRow);
+        const auto *originalName = item(secondRow, "templateNameCell");
         QVERIFY(originalName);
         QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier,
                           originalName->mapToScene(originalName->boundingRect().center()).toPoint());
@@ -1368,10 +1382,14 @@ private slots:
         const auto mainTemplate = saved.first().toMap().value("id");
         QVERIFY(backend.saveBranch({{"name", "EAST"}}));
         const auto eastBranch = backend.branches().last().toMap().value("id").toString();
+        QTRY_COMPARE(branchSelect->property("currentIndex").toInt(), 1);
+        QCOMPARE(branchSelect->property("currentValue").toString(), mainId);
         auto eastLabel = backend.newTemplate();
         eastLabel.insert("name", "East spine label");
         QVERIFY(backend.saveTemplate(eastBranch, eastLabel));
         const auto eastTemplate = backend.branches().last().toMap().value("templates").toList().first().toMap().value("id");
+        eastLabel.insert("name", "alpha spine label");
+        QVERIFY(backend.saveTemplate(eastBranch, eastLabel));
         QTcpServer koha;
         QVERIFY(koha.listen(QHostAddress::LocalHost));
         QVERIFY(backend.saveSipSettings({{"host", "127.0.0.1"}, {"port", koha.serverPort()},
@@ -1401,6 +1419,12 @@ private slots:
         const auto results = window->property("results").value<QJSValue>().toVariant().toList();
         QCOMPARE(results.size(), 10);
         QCOMPARE(results.last().toMap().value("record").toMap().value("AJ").toString(), QString("Book 1009"));
+        QVariant eastOptions;
+        const auto eastRecord = results.at(1).toMap().value("record");
+        QVERIFY(QMetaObject::invokeMethod(window, "optionsFor", Q_RETURN_ARG(QVariant, eastOptions), Q_ARG(QVariant, eastRecord)));
+        const auto sortedOptions = eastOptions.value<QJSValue>().toVariant().toList();
+        QCOMPARE(sortedOptions.size(), 2);
+        QCOMPARE(sortedOptions.first().toMap().value("name").toString(), QString("alpha spine label"));
 
         QCOMPARE(window->property("stage").toInt(), 1);
         QVERIFY(!window->property("canReview").toBool());
@@ -1420,6 +1444,7 @@ private slots:
         QQuickItem *preview = nullptr;
         QTRY_VERIFY((preview = item(window->contentItem(), "labelPreviewImage")) && preview->isVisible() && preview->height() > 0);
         QVERIFY(qAbs(preview->width() / preview->height() - 1.25) < 0.001);
+        const auto reviewedImage = preview->property("source");
         auto *reviewText = item(window->contentItem(), "reviewText");
         QVERIFY(reviewText);
         QCOMPARE(reviewText->property("text").toString(), QString("641.5\nADA"));
@@ -1429,6 +1454,7 @@ private slots:
         const auto jobs = window->property("reviewJobs").value<QJSValue>().toVariant().toList();
         QCOMPARE(jobs.first().toMap().value("lines").toList().first().toMap().value("text").toString(), QString("x"));
         QCOMPARE(jobs.last().toMap().value("lines").toList().first().toMap().value("text").toString(), QString("641.5\nADA"));
+        QTRY_VERIFY(preview->property("source") != reviewedImage);
 
         QVERIFY(QMetaObject::invokeMethod(window, "resetBatch"));
         press("autoQuery");
@@ -1452,14 +1478,23 @@ private slots:
 
 
         QVERIFY(window->setProperty("mode", 3));
-        press("removeBranch");
+        auto *branchGrid = item(window->contentItem(), "branchGrid");
+        QVERIFY(branchGrid && branchGrid->isVisible());
+        QQuickItem *mainRow = nullptr;
+        QTRY_VERIFY(QMetaObject::invokeMethod(branchGrid, "itemAtIndex", Q_RETURN_ARG(QQuickItem *, mainRow), Q_ARG(int, 1))
+                    && mainRow && mainRow->height() > 0);
+        QCOMPARE(mainRow->property("branchName").toString(), QString("MAIN"));
+        auto *removeMain = item(mainRow, "removeBranch");
+        QVERIFY(removeMain);
+        const auto removeMainPosition = removeMain->mapToScene(removeMain->boundingRect().center()).toPoint();
+        QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, removeMainPosition);
         auto *deleteDialog = window->findChild<QObject *>("deleteBranchDialog");
         QVERIFY(deleteDialog);
         QTRY_VERIFY(deleteDialog->property("opened").toBool());
         QTest::keyClick(window, Qt::Key_Escape);
         QTRY_VERIFY(!deleteDialog->property("visible").toBool());
         QCOMPARE(backend.branches().size(), 2);
-        press("removeBranch");
+        QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, removeMainPosition);
         QTRY_VERIFY(deleteDialog->property("opened").toBool());
         QVERIFY(QMetaObject::invokeMethod(deleteDialog, "accept"));
         QCOMPARE(backend.branches().size(), 1);
@@ -1482,7 +1517,7 @@ private slots:
             QTRY_VERIFY(grid->property("contentY").toDouble() > header->height());
             QTRY_VERIFY(qAbs(header->mapToItem(grid, QPointF()).y()) <= 1);
         };
-        verifyPinnedHeader(item(window->contentItem(), "branchGrid"));
+        verifyPinnedHeader(branchGrid);
         QVERIFY(window->setProperty("mode", 2));
         verifyPinnedHeader(templateGrid);
 

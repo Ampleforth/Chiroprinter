@@ -62,13 +62,19 @@ ApplicationWindow {
     property string currentBarcode: ""
     property string batchNote: ""
     property string dismissedUpdate: ""
-    readonly property var branch: backend.branches.find(entry => entry.id === branchId) || ({})
-    readonly property var templates: branch.templates || []
+    readonly property var branches: alphabeticalByName(backend.branches)
+    readonly property var branch: branches.find(entry => entry.id === branchId) || ({})
+    readonly property var templates: alphabeticalByName(branch.templates || [])
     readonly property bool canReview: !batchBusy && results.length > 0 && results.every(row =>
         optionsFor(row.record).some(label => label.id === selected[row.barcode]))
 
     function selectBranch(id) {
         branchId = id
+    }
+
+    function alphabeticalByName(entries) {
+        return Array.from(entries).sort((left, right) =>
+            left.name.toLocaleLowerCase().localeCompare(right.name.toLocaleLowerCase()))
     }
 
     function resetBatch() {
@@ -146,7 +152,7 @@ ApplicationWindow {
 
     function optionsFor(record) {
         const matchedBranch = record.AB ? branchFor(record) : null
-        return matchedBranch ? backend.matchingTemplates(matchedBranch.templates || [], record) : []
+        return matchedBranch ? alphabeticalByName(backend.matchingTemplates(matchedBranch.templates || [], record)) : []
     }
 
     function selectTemplate(value, id) {
@@ -194,8 +200,8 @@ ApplicationWindow {
     }
 
     Component.onCompleted: {
-        if (backend.branches.length)
-            branchId = backend.branches[0].id
+        if (branches.length)
+            branchId = branches[0].id
         barcode.forceActiveFocus()
     }
 
@@ -609,10 +615,10 @@ ApplicationWindow {
                 id: branchSelect
                 objectName: "branchSelect"
                 Layout.preferredWidth: 265
-                model: backend.branches
+                model: win.branches
                 textRole: "name"
                 valueRole: "id"
-                currentIndex: backend.branches.findIndex(entry => entry.id === win.branchId)
+                currentIndex: win.branches.findIndex(entry => entry.id === win.branchId)
                 displayText: win.branch.name || qsTr("Choose a branch")
                 enabled: !win.batchBusy && win.mode !== 1
                 onActivated: win.selectBranch(currentValue)
@@ -799,7 +805,8 @@ ApplicationWindow {
                                     id: jobCard
                                     required property var modelData
                                     required property int index
-                                    property var rendered: backend.preview(modelData.label, modelData.lines, false)
+                                    property var previewLines: modelData.lines
+                                    readonly property var rendered: backend.preview(modelData.label, previewLines, false, win.usePrinterMargins)
                                     Layout.fillWidth: true
                                     implicitHeight: Math.max(288, jobContents.implicitHeight + 32)
                                     RowLayout {
@@ -844,7 +851,7 @@ ApplicationWindow {
                                                         onTextChanged: if (text !== lineEditor.modelData.text) {
                                                             const job = win.reviewJobs[jobCard.index]
                                                             job.lines[lineEditor.index].text = text
-                                                            jobCard.rendered = backend.preview(job.label, job.lines, false)
+                                                            jobCard.previewLines = job.lines.slice()
                                                         }
                                                     }
                                                 }
@@ -1052,7 +1059,7 @@ ApplicationWindow {
                                 readonly property var label: templateGrid.previewTemplate
                                 readonly property var sampleLines: label.id ? backend.resolve(label, win.fictionalLabelRecord) : []
                                 readonly property var rendering: label.id
-                                    ? backend.preview(label, sampleLines, true) : ({})
+                                    ? backend.preview(label, sampleLines, true, win.usePrinterMargins) : ({})
                                 ColumnLayout {
                                     anchors.fill: parent
                                     anchors.margins: 12
@@ -1143,7 +1150,7 @@ ApplicationWindow {
                             Layout.fillHeight: true
                             clip: true
                             headerPositioning: ListView.OverlayHeader
-                            model: backend.branches
+                            model: win.branches
                             header: GridHeader {
                                 width: branchGrid.width - 12
                                 z: 2
@@ -1174,6 +1181,7 @@ ApplicationWindow {
     }
 
     readonly property bool inches: backend.printSettings.unit !== "mm"
+    readonly property bool usePrinterMargins: backend.printSettings.usePrinterMargins
 
     function dimensionText(mm, useInches) {
         return String(Number((useInches ? mm / 25.4 : mm).toFixed(10)))
@@ -1257,7 +1265,7 @@ ApplicationWindow {
         function save() {
             if (backend.saveBranch({id: branchKey, name: branchName.text})) {
                 if (!win.branchId)
-                    win.selectBranch(backend.branches[0].id)
+                    win.selectBranch(win.branches[0].id)
                 close()
             }
         }
@@ -1383,6 +1391,7 @@ ApplicationWindow {
                         stockUnits.currentIndex = inches ? 0 : 1
                         stockWidth.text = win.dimensionText(settings.widthInches * 25.4, inches)
                         stockHeight.text = win.dimensionText(settings.heightInches * 25.4, inches)
+                        printerMargins.checked = settings.usePrinterMargins
                         const names = Array.from(backend.printerNames())
                         if (settings.printer && !names.includes(settings.printer))
                             names.push(settings.printer)
@@ -1429,6 +1438,17 @@ ApplicationWindow {
                             }
                         }
                         Caption { Layout.fillWidth: true; text: qsTr("The preferred printer opens preselected in the system print dialog.") }
+                        CheckBox {
+                            id: printerMargins
+                            objectName: "usePrinterMargins"
+                            text: qsTr("Use printer margins")
+                        }
+                        Caption {
+                            Layout.fillWidth: true
+                            text: printerMargins.checked
+                                ? qsTr("The printer sets the margins when you print. Previews show the template before those margins are applied.")
+                                : qsTr("The app uses a 1/16-inch top inset and 1/8-inch side insets.")
+                        }
                         Caption { Layout.fillWidth: true; text: settingsEditor.resultStatus; visible: text.length > 0 }
                         RowLayout {
                             Layout.alignment: Qt.AlignRight
@@ -1437,7 +1457,8 @@ ApplicationWindow {
                                 objectName: "savePrintSettings"
                                 text: qsTr("Save print settings")
                                 onClicked: if (backend.savePrintSettings(Number(stockWidth.text) / (printEditor.inches ? 1 : 25.4),
-                                    Number(stockHeight.text) / (printEditor.inches ? 1 : 25.4), stockPrinter.currentValue, printEditor.inches ? "in" : "mm"))
+                                    Number(stockHeight.text) / (printEditor.inches ? 1 : 25.4), stockPrinter.currentValue,
+                                    printEditor.inches ? "in" : "mm", printerMargins.checked))
                                     settingsEditor.close()
                             }
                         }
@@ -1686,7 +1707,7 @@ ApplicationWindow {
         background: Panel {}
         property var selected: []
         function selectAll() {
-            selected = backend.branches.map(branch => branch.id)
+            selected = win.branches.map(branch => branch.id)
         }
         function choose() {
             selectAll()
@@ -1711,7 +1732,7 @@ ApplicationWindow {
             ListView {
                 Layout.fillWidth: true
                 Layout.preferredHeight: Math.min(280, contentHeight)
-                model: backend.branches
+                model: win.branches
                 clip: true
                 ScrollBar.vertical: ScrollBar {}
                 delegate: CheckBox {
@@ -1744,7 +1765,7 @@ ApplicationWindow {
         required property var label
         required property var sample
         required property string heading
-        readonly property var rendering: label.width ? backend.preview(label, backend.resolve(label, sample), false) : ({})
+        readonly property var rendering: label.width ? backend.preview(label, backend.resolve(label, sample), false, win.usePrinterMargins) : ({})
         Layout.fillWidth: true
         Layout.fillHeight: true
         Layout.minimumWidth: 0
@@ -1841,8 +1862,8 @@ ApplicationWindow {
                 error = backend.status
                 return
             }
-            if (!win.branchId && backend.branches.length)
-                win.selectBranch(backend.branches[0].id)
+            if (!win.branchId && win.branches.length)
+                win.selectBranch(win.branches[0].id)
             close()
         }
 
@@ -2145,7 +2166,7 @@ ApplicationWindow {
             }
             return label
         }
-        readonly property var rendered: backend.preview(labelDraft, backend.resolve(labelDraft, sampleRecord), true)
+        readonly property var rendered: backend.preview(labelDraft, backend.resolve(labelDraft, sampleRecord), true, win.usePrinterMargins)
         readonly property var trimModes: ["", "firstChars", "lastChars", "beforeNth", "afterNth", "beforeLast", "afterLast"]
         readonly property var choices: ["", "CS", "AB", "AJ", "AUTHOR", "AUTHOR.last", "AUTHOR.first", "AUTHOR.initial",
             "AUTHOR.cutter", "SUBJECT", "SUBJECT.last", "SUBJECT.cutter", "TITLE.first", "SERIES", "SERIES.volume", "YEAR",
@@ -2555,7 +2576,7 @@ ApplicationWindow {
         standardButtons: Dialog.Cancel
         contentItem: ColumnLayout {
             Label { text: qsTr("Destination branch") }
-            ComboBox { id: destination; Layout.preferredWidth: 285; model: backend.branches; textRole: "name"; valueRole: "id" }
+            ComboBox { id: destination; Layout.preferredWidth: 285; model: win.branches; textRole: "name"; valueRole: "id" }
             Caption { Layout.fillWidth: true; text: backend.status }
             Button {
                 text: qsTr("Clone template")
@@ -2602,7 +2623,7 @@ ApplicationWindow {
         onAccepted: {
             const removedId = branch.id
             if (backend.removeBranch(removedId) && removedId === win.branchId)
-                win.selectBranch(backend.branches.length ? backend.branches[0].id : "")
+                win.selectBranch(win.branches.length ? win.branches[0].id : "")
         }
     }
 

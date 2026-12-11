@@ -45,7 +45,10 @@ public:
     Q_INVOKABLE bool saveSkippedTitleWords(const QString &text);
     Q_INVOKABLE QString firstTitleWord(const QString &title, const QStringList &skippedWords) const;
     Q_INVOKABLE QStringList printerNames() const;
-    Q_INVOKABLE bool savePrintSettings(double widthInches, double heightInches, const QString &printer, const QString &unit = QStringLiteral("in"));
+    Q_INVOKABLE bool savePrintSettings(double widthInches, double heightInches, const QString &printer,
+                                       const QString &unit = QStringLiteral("in"));
+    Q_INVOKABLE bool savePrintSettings(double widthInches, double heightInches, const QString &printer,
+                                       const QString &unit, bool usePrinterMargins);
     Q_INVOKABLE bool saveApiSettings(const QVariantMap &settings);
     Q_INVOKABLE bool saveSipSettings(const QVariantMap &settings);
     Q_INVOKABLE bool exportBranchConfig(const QUrl &url, const QStringList &branchIds);
@@ -63,6 +66,7 @@ public:
     Q_INVOKABLE QVariantList matchingTemplates(const QVariantList &templates, const QVariantMap &item) const;
     Q_INVOKABLE QVariantList resolve(const QVariantMap &label, const QVariantMap &item) const;
     Q_INVOKABLE QVariantMap preview(const QVariantMap &label, const QVariantList &lines, bool colorFields) const;
+    Q_INVOKABLE QVariantMap preview(const QVariantMap &label, const QVariantList &lines, bool colorFields, bool usePrinterMargins) const;
     Q_INVOKABLE bool printBatch(const QVariantList &jobs);
 
 signals:
@@ -100,7 +104,7 @@ private:
     QVariantMap m_sipSettings;
     QString m_themeId = "dracula";
     QStringList m_skippedTitleWords = defaultSkippedTitleWords();
-    QVariantMap m_printSettings{{"widthInches", 1.25}, {"heightInches", 1.0}, {"printer", ""}, {"unit", "in"}};
+    QVariantMap m_printSettings{{"widthInches", 1.25}, {"heightInches", 1.0}, {"printer", ""}, {"unit", "in"}, {"usePrinterMargins", true}};
     QString m_password;
     bool m_passwordSet = false;
     QString m_status;

@@ -13,7 +13,6 @@
 #include <QFontDatabase>
 #include <QImage>
 #include <QJsonDocument>
-#include <QLocale>
 #include <QPainter>
 #include <QPrintDialog>
 #include <QPrinter>
@@ -29,7 +28,8 @@
 
 namespace {
 constexpr int pixelsPerMm = 12;
-constexpr double labelInsetMm = 25.4 / 8.0;
+constexpr double labelSideInsetMm = 25.4 / 8.0;
+constexpr double labelTopInsetMm = 25.4 / 16.0;
 constexpr double lineTighteningPixels = 0.75 * 25.4 / 72 * pixelsPerMm;
 const QStringList draculaFields{"#8be9fd", "#ff79c6", "#50fa7b", "#bd93f9",
                                 "#ffb86c", "#f1fa8c", "#ff5555", "#f8f8f2"};
@@ -149,7 +149,7 @@ struct RenderedLabel {
     bool fits = false;
 };
 
-RenderedLabel render(const QVariantMap &label, const QVariantList &lines, bool colorFields = false) {
+RenderedLabel render(const QVariantMap &label, const QVariantList &lines, bool colorFields, bool usePrinterMargins) {
     const auto size = dimensions(label);
     if (!size.isValid() || lines.isEmpty())
         return {};
@@ -158,10 +158,11 @@ RenderedLabel render(const QVariantMap &label, const QVariantList &lines, bool c
     QPainter painter(&image);
     painter.setRenderHint(QPainter::TextAntialiasing);
     painter.setPen(Qt::black);
-    const int margin = qCeil(pixelsPerMm * labelInsetMm);
-    const int width = image.width() - margin * 2;
-    qreal y = margin;
-    qreal bottom = margin;
+    const int side = usePrinterMargins ? 0 : qCeil(pixelsPerMm * labelSideInsetMm);
+    const int top = usePrinterMargins ? 0 : qCeil(pixelsPerMm * labelTopInsetMm);
+    const int width = image.width() - side * 2;
+    qreal y = top;
+    qreal bottom = top;
     bool fits = true;
     QTextOption options(label.value("centered").toBool() ? Qt::AlignHCenter : Qt::AlignLeft);
     options.setWrapMode(QTextOption::WordWrap);
@@ -169,7 +170,7 @@ RenderedLabel render(const QVariantMap &label, const QVariantList &lines, bool c
         bottom = y + height;
         y = bottom - qMin(lineTighteningPixels, height * 0.06);
     };
-    painter.setClipRect(QRect(margin, margin, width, image.height() - margin));
+    painter.setClipRect(QRect(side, top, width, image.height() - top));
     for (qsizetype index = 0; index < lines.size(); ++index) {
         const auto line = lines.at(index).toMap();
         if (colorFields)
@@ -196,23 +197,18 @@ RenderedLabel render(const QVariantMap &label, const QVariantList &lines, bool c
                 advance(textLine.height());
             }
             layout.endLayout();
-            layout.draw(&painter, QPointF(margin, 0));
+        layout.draw(&painter, QPointF(side, 0));
         }
     }
     painter.end();
     return {image, fits && bottom <= image.height()};
 }
 
-struct PrintPage {
+QList<QRectF> blackMarks(const QImage &image, const QSizeF &size) {
     QList<QRectF> marks;
-    QRectF bounds;
-};
-
-PrintPage blackMarks(const QImage &image, const QSizeF &size) {
-    PrintPage page;
     const double scaleX = size.width() / image.width();
     const double scaleY = size.height() / image.height();
-    // Use the same black marks for the fit check and the thermal print job.
+    // Send solid black marks to avoid dithering the label background on thermal printers.
     for (int row = 0; row < image.height(); ++row) {
         const auto *pixels = reinterpret_cast<const QRgb *>(image.constScanLine(row));
         int run = -1;
@@ -221,14 +217,12 @@ PrintPage blackMarks(const QImage &image, const QSizeF &size) {
             if (black && run < 0) {
                 run = col;
             } else if (!black && run >= 0) {
-                const QRectF mark(run * scaleX, row * scaleY, (col - run) * scaleX, scaleY);
-                page.marks.append(mark);
-                page.bounds = page.bounds.united(mark);
+                marks.append(QRectF(run * scaleX, row * scaleY, (col - run) * scaleX, scaleY));
                 run = -1;
             }
         }
     }
-    return page;
+    return marks;
 }
 }
 
@@ -393,6 +387,11 @@ QStringList Backend::printerNames() const {
 }
 
 bool Backend::savePrintSettings(double widthInches, double heightInches, const QString &printer, const QString &unit) {
+    return savePrintSettings(widthInches, heightInches, printer, unit, m_printSettings.value("usePrinterMargins").toBool());
+}
+
+bool Backend::savePrintSettings(double widthInches, double heightInches, const QString &printer,
+                                const QString &unit, bool usePrinterMargins) {
     if (unit != "in" && unit != "mm")
         return false;
     if (!dimensions({{"width", widthInches * 25.4}, {"height", heightInches * 25.4}}).isValid()) {
@@ -403,7 +402,13 @@ bool Backend::savePrintSettings(double widthInches, double heightInches, const Q
         report(tr("The selected printer is unavailable. Choose another printer or the system default."));
         return false;
     }
-    if (!commit(m_branches, m_sipSettings, {{"widthInches", widthInches}, {"heightInches", heightInches}, {"printer", printer}, {"unit", unit}}, m_themeId))
+    auto settings = m_printSettings;
+    settings.insert("widthInches", widthInches);
+    settings.insert("heightInches", heightInches);
+    settings.insert("printer", printer);
+    settings.insert("unit", unit);
+    settings.insert("usePrinterMargins", usePrinterMargins);
+    if (!commit(m_branches, m_sipSettings, settings, m_themeId))
         return false;
     report(tr("Print settings saved."));
     return true;
@@ -1011,7 +1016,11 @@ QVariantList Backend::resolve(const QVariantMap &label, const QVariantMap &item)
 }
 
 QVariantMap Backend::preview(const QVariantMap &label, const QVariantList &lines, bool colorFields) const {
-    const auto drawn = render(label, lines, colorFields);
+    return preview(label, lines, colorFields, m_printSettings.value("usePrinterMargins").toBool());
+}
+
+QVariantMap Backend::preview(const QVariantMap &label, const QVariantList &lines, bool colorFields, bool usePrinterMargins) const {
+    const auto drawn = render(label, lines, colorFields, usePrinterMargins);
     QByteArray png;
     if (!drawn.image.isNull()) {
         QBuffer buffer(&png);
@@ -1032,7 +1041,8 @@ QVariantMap Backend::preview(const QVariantMap &label, const QVariantList &lines
 bool Backend::printBatch(const QVariantList &jobs) {
     if (jobs.isEmpty())
         return false;
-    QList<PrintPage> pages;
+    const bool usePrinterMargins = m_printSettings.value("usePrinterMargins").toBool();
+    QList<QList<QRectF>> pages;
 #ifndef Q_OS_WIN
     QSizeF stock(0, 0);
 #endif
@@ -1040,21 +1050,21 @@ bool Backend::printBatch(const QVariantList &jobs) {
         const auto job = jobs.at(i).toMap();
         const auto label = job.value("label").toMap();
         const auto lines = job.value("lines").toList();
-        const auto drawn = render(label, lines);
+        const auto drawn = render(label, lines, false, usePrinterMargins);
         if (!drawn.fits) {
             report(tr("Label %1 does not fit. Check its text and dimensions.").arg(i + 1));
             return false;
         }
         const auto size = dimensions(label);
-        auto page = blackMarks(drawn.image, size);
-        if (page.marks.isEmpty()) {
+        auto marks = blackMarks(drawn.image, size);
+        if (marks.isEmpty()) {
             report(tr("Enter text for label %1 before printing.").arg(i + 1));
             return false;
         }
 #ifndef Q_OS_WIN
         stock = stock.expandedTo(size);
 #endif
-        pages.append(std::move(page));
+        pages.append(std::move(marks));
     }
     const auto preferred = m_printSettings.value("printer").toString();
     const auto driver = preferred.isEmpty() ? QPrinterInfo::defaultPrinter() : QPrinterInfo::printerInfo(preferred);
@@ -1066,9 +1076,11 @@ bool Backend::printBatch(const QVariantList &jobs) {
     printer.setDocName(tr("Spine labels"));
 #ifndef Q_OS_WIN
     printer.setPageSize(QPageSize(stock, QPageSize::Millimeter, tr("Spine labels"), QPageSize::ExactMatch));
-    auto layout = printer.pageLayout();
-    layout.setMargins(layout.minimumMargins());
-    printer.setPageLayout(layout);
+    if (!usePrinterMargins) {
+        auto layout = printer.pageLayout();
+        layout.setMargins(layout.minimumMargins());
+        printer.setPageLayout(layout);
+    }
 #endif
     // Windows roll printers need their driver-provided form and settings in the native dialog.
     QPrintDialog dialog(&printer);
@@ -1077,29 +1089,12 @@ bool Backend::printBatch(const QVariantList &jobs) {
     dialog.setOption(QAbstractPrintDialog::PrintSelection, false);
     if (dialog.exec() != QDialog::Accepted)
         return false;
-    const auto printable = printer.pageLayout().paintRect(QPageLayout::Millimeter);
-    // The painter origin is the printable area's corner. Apply each inset
-    // from the stock edge while respecting larger hardware margins.
-    const QPointF origin(-qMin(printable.left(), labelInsetMm), -qMin(printable.top(), labelInsetMm));
-    const QRectF available(QPointF(), printable.size());
-    constexpr double roundingMm = 0.15;
-    const auto fitArea = available.adjusted(-roundingMm, -roundingMm, roundingMm, roundingMm);
-    for (qsizetype i = 0; i < pages.size(); ++i) {
-        const auto ink = pages.at(i).bounds.translated(origin);
-        if (available.isValid() && fitArea.contains(ink))
-            continue;
-        const bool inches = m_printSettings.value("unit").toString() == "in";
-        const double divisor = inches ? 25.4 : 1.0;
-        const auto formatSize = [&](double width, double height) {
-            const QLocale locale;
-            return (inches ? tr("%1 × %2 in") : tr("%1 × %2 mm"))
-                .arg(locale.toString(qMax(0., width) / divisor, 'f', 2),
-                     locale.toString(qMax(0., height) / divisor, 'f', 2));
-        };
-        report(tr("Label %1 would be clipped. It needs %2 of printable space at its current position. The printer reports %3.")
-                   .arg(i + 1).arg(formatSize(ink.right(), ink.bottom()),
-                                   formatSize(available.width(), available.height())));
-        return false;
+    QPointF origin;
+    if (!usePrinterMargins) {
+        // Subtract hardware margins from the app insets to avoid applying both.
+        const auto printable = printer.pageLayout().paintRect(QPageLayout::Millimeter);
+        origin = QPointF(-qBound(0., printable.left(), labelSideInsetMm),
+                         -qBound(0., printable.top(), labelTopInsetMm));
     }
     QPainter painter;
     if (!painter.begin(&printer)) {
@@ -1115,7 +1110,7 @@ bool Backend::printBatch(const QVariantList &jobs) {
             report(tr("The print job stopped while preparing label %1. Check the printer queue before retrying.").arg(i + 1));
             return false;
         }
-        const auto &marks = pages.at(i).marks;
+        const auto &marks = pages.at(i);
         painter.setWorldTransform(toDevice);
         painter.setPen(Qt::NoPen);
         painter.setBrush(Qt::black);
