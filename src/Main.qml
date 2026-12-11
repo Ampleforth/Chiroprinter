@@ -1108,7 +1108,7 @@ ApplicationWindow {
                 Layout.preferredWidth: 158
                 Layout.preferredHeight: contentHeight
                 Layout.alignment: Qt.AlignTop
-                model: [qsTr("Koha API"), qsTr("Print settings"), qsTr("Share configuration"), qsTr("License"), qsTr("Appearance")]
+                model: [qsTr("Koha API"), qsTr("Print settings"), qsTr("Share configuration"), qsTr("About"), qsTr("Appearance")]
                 delegate: NavigationButton {
                     required property int index
                     required property string modelData
@@ -1271,6 +1271,22 @@ ApplicationWindow {
                     id: licensePage
                     readonly property var licenseLines: backend.licenseText.trim().split("\n")
                     Layout.fillWidth: true
+                    Button {
+                        id: projectLink
+                        readonly property url repository: "https://www.github.com/Ampleforth/Chiroprinter"
+                        text: "www.github.com/Ampleforth/Chiroprinter"
+                        Accessible.name: qsTr("Open Chiroprinter on GitHub")
+                        flat: true
+                        Layout.alignment: Qt.AlignHCenter
+                        onClicked: Qt.openUrlExternally(repository)
+                        contentItem: Label {
+                            text: projectLink.text
+                            color: win.selectionColor
+                            font.underline: true
+                            horizontalAlignment: Text.AlignHCenter
+                            verticalAlignment: Text.AlignVCenter
+                        }
+                    }
                     Label {
                         Layout.fillWidth: true
                         text: qsTr("Chiroprinter is licensed under the GNU General Public License version 3 (GPLv3).")

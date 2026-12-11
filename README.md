@@ -82,4 +82,4 @@ Run `build\chiroprinter.exe`. For distribution, deploy into a clean folder and t
 
 ## License
 
-Chiroprinter is licensed under the GNU General Public License version 3. Read the full text in **Settings → License** or the repository’s `LICENSE` file. Portable Windows builds include the source for the packaged version. `THIRD-PARTY-NOTICES` preserves the MIT notices for the original scaffold.
+Chiroprinter is licensed under the GNU General Public License version 3. Read the full text in **Settings → About** or the repository’s `LICENSE` file. Portable Windows builds include the source for the packaged version. `THIRD-PARTY-NOTICES` preserves the MIT notices for the original scaffold.

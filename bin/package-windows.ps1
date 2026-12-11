@@ -107,7 +107,7 @@ $bytes = [IO.File]::ReadAllBytes($app)
 foreach ($encoding in @([Text.Encoding]::GetEncoding(28591), [Text.Encoding]::Unicode)) {
     $image = $encoding.GetString($bytes)
     $urls = [regex]::Matches($image, 'https?://[a-zA-Z0-9.-]+') | ForEach-Object Value | Sort-Object -Unique
-    $unexpectedUrls = $urls | Where-Object { $_ -notmatch '^https?://(?:www\.w3\.org|www\.qt\.io|qt\.io|qt-project\.org|www\.qt-project\.org|doc\.qt\.io|fsf\.org|www\.gnu\.org)$' }
+    $unexpectedUrls = $urls | Where-Object { $_ -notmatch '^https?://(?:www\.w3\.org|www\.qt\.io|qt\.io|qt-project\.org|www\.qt-project\.org|doc\.qt\.io|fsf\.org|www\.gnu\.org|www\.github\.com)$' }
     if ($unexpectedUrls) { throw "Unexpected URL hostname embedded in Chiroprinter.exe." }
 }
 $archive = Join-Path $outputPath "Chiroprinter-Beta-Windows-x64.zip"
