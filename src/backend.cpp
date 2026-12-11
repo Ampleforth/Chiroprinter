@@ -472,6 +472,12 @@ bool Backend::savePrintSettings(double widthInches, double heightInches, const Q
 
 bool Backend::savePrintSettings(double widthInches, double heightInches, const QString &printer,
                                 const QString &unit, bool usePrinterMargins) {
+    return savePrintSettings(widthInches, heightInches, printer, unit, usePrinterMargins,
+                             m_printSettings.value("showWindowsPrintDialog").toBool());
+}
+
+bool Backend::savePrintSettings(double widthInches, double heightInches, const QString &printer,
+                                const QString &unit, bool usePrinterMargins, bool showWindowsPrintDialog) {
     if (unit != "in" && unit != "mm")
         return false;
     if (!dimensions({{"width", widthInches * 25.4}, {"height", heightInches * 25.4}}).isValid()) {
@@ -488,6 +494,7 @@ bool Backend::savePrintSettings(double widthInches, double heightInches, const Q
     settings.insert("printer", printer);
     settings.insert("unit", unit);
     settings.insert("usePrinterMargins", usePrinterMargins);
+    settings.insert("showWindowsPrintDialog", showWindowsPrintDialog);
     if (!commit(m_branches, m_sipSettings, settings, m_themeId))
         return false;
     report(tr("Print settings saved."));
@@ -1151,8 +1158,14 @@ bool Backend::printBatch(const QVariantList &jobs) {
         return false;
     }
 #ifdef Q_OS_WIN
+    const bool showDialog = m_printSettings.value("showWindowsPrintDialog").toBool();
+    if (!showDialog && driver.isNull()) {
+        report(tr("Choose a printer in Print settings."));
+        return false;
+    }
     const double topInsetMm = labelFeedOffsetMm + (usePrinterMargins ? 0 : labelTopInsetMm);
-    const auto result = WindowsPrint::printLabels(preferred, tr("Spine labels"), stock, topInsetMm, pages);
+    const auto printerName = showDialog ? preferred : driver.printerName();
+    const auto result = WindowsPrint::printLabels(printerName, tr("Spine labels"), stock, topInsetMm, pages, showDialog);
     switch (result.status) {
     case WindowsPrint::Status::Cancelled:
         return false;

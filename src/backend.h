@@ -49,6 +49,8 @@ public:
                                        const QString &unit = QStringLiteral("in"));
     Q_INVOKABLE bool savePrintSettings(double widthInches, double heightInches, const QString &printer,
                                        const QString &unit, bool usePrinterMargins);
+    Q_INVOKABLE bool savePrintSettings(double widthInches, double heightInches, const QString &printer,
+                                       const QString &unit, bool usePrinterMargins, bool showWindowsPrintDialog);
     Q_INVOKABLE bool saveApiSettings(const QVariantMap &settings);
     Q_INVOKABLE bool saveSipSettings(const QVariantMap &settings);
     Q_INVOKABLE bool exportBranchConfig(const QUrl &url, const QStringList &branchIds);
@@ -104,7 +106,8 @@ private:
     QVariantMap m_sipSettings;
     QString m_themeId = "dracula";
     QStringList m_skippedTitleWords = defaultSkippedTitleWords();
-    QVariantMap m_printSettings{{"widthInches", 1.25}, {"heightInches", 1.0}, {"printer", ""}, {"unit", "in"}, {"usePrinterMargins", true}};
+    QVariantMap m_printSettings{{"widthInches", 1.25}, {"heightInches", 1.0}, {"printer", ""}, {"unit", "in"},
+                                {"usePrinterMargins", true}, {"showWindowsPrintDialog", false}};
     QString m_password;
     bool m_passwordSet = false;
     QString m_status;

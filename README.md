@@ -47,11 +47,11 @@ Open **Templates**, select a branch, and choose **New template**. Branches and t
 1. Set your scanner to act as a keyboard and send Enter after each barcode. **Auto-Query** looks up each scan as it arrives. To make a batch query, turn it off, scan your items, and choose **Submit to Koha**.
 2. Review the title, author, Home Library, item type, and shelving location when available. Choose a template for each item. Use the trash icon to remove an item from the batch.
 3. Select **Review labels** to see the labels at their actual aspect ratio. Make final text edits in the review pane or fill in fields Koha left blank. Those edits apply to the current batch.
-4. Select **Print batch** to send one label per page in scan order. In the Windows print dialog, confirm the printer driver is using the correct label stock.
+4. Select **Print batch** to send one label per page in scan order. Windows prints directly to the preferred printer or the system default. Enable **Show Windows print dialog** under **Settings → Print settings** if you want to choose the printer or stock for each job.
 
 ![Editable label previews for 1984, Fahrenheit 451, and The Giver](docs/screenshots/review-labels.png)
 
-**Use printer margins** is on by default in **Settings → Print settings**. The printer sets the margins and label feed. Previews show the template before the printer’s margins are applied. On Windows, labels start 1/8 inch in from the printer's left printable edge. The printer's hardware top margin counts toward the 3/32-inch top inset. Turning **Use printer margins** off adds a 1/16-inch top inset and ensures 1/8-inch side insets. If the form selected in the Windows print dialog is smaller than the labels, Chiroprinter requests the needed stock size for that job. The driver controls which sizes it accepts and may clip text outside its printable area.
+**Use printer margins** is on by default in **Settings → Print settings**. The printer sets the margins and label feed. Previews show the template before the printer’s margins are applied. On Windows, labels start 1/8 inch in from the printer's left printable edge. The printer's hardware top margin counts toward the 3/32-inch top inset. Turning **Use printer margins** off adds a 1/16-inch top inset and ensures 1/8-inch side insets. If the selected Windows printer's form is smaller than the labels, Chiroprinter requests the needed stock size for that job. The driver controls which sizes it accepts and may clip text outside its printable area.
 
 | Shortcut | Action |
 | --- | --- |

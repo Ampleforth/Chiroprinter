@@ -558,6 +558,7 @@ private slots:
         Backend backend(path);
         QCOMPARE(backend.newTemplate().value("width").toDouble(), 31.75);
         QCOMPARE(backend.newTemplate().value("height").toDouble(), 25.4);
+        QVERIFY(!backend.printSettings().value("showWindowsPrintDialog").toBool());
         QVERIFY(!backend.savePrintSettings(0, 1, {}));
         QVERIFY(backend.savePrintSettings(2, 1.5, {}, "mm"));
         Backend reopened(path);
@@ -570,6 +571,11 @@ private slots:
         Backend themed(path);
         QCOMPARE(themed.themeId(), QString("solarized-light"));
         QCOMPARE(themed.printSettings().value("unit").toString(), QString("mm"));
+        QVERIFY(!themed.printSettings().value("showWindowsPrintDialog").toBool());
+        QVERIFY(themed.savePrintSettings(2, 1.5, {}, "mm", true, true));
+        QVERIFY(themed.savePrintSettings(2, 1.5, {}, "in", false));
+        Backend withDialog(path);
+        QVERIFY(withDialog.printSettings().value("showWindowsPrintDialog").toBool());
     }
 
     void clonesAndFiltersTemplates() {
@@ -689,6 +695,12 @@ private slots:
     }
 
 #ifdef Q_OS_WIN
+    void directWindowsPrintRequiresAvailablePrinter() {
+        const QList<QList<QRectF>> pages{{QRectF(4, 4, 5, 2)}};
+        const auto result = WindowsPrint::printLabels({}, "Test labels", QSizeF(31.75, 25.4), 2.38125, pages, false);
+        QVERIFY(result.status == WindowsPrint::Status::StartError);
+    }
+
     void windowsPrintPlacesMarksAtLabelOffsets() {
         const auto device = CreateCompatibleDC(nullptr);
         QVERIFY(device);
@@ -1252,7 +1264,15 @@ private slots:
         auto *width = item(window->contentItem(), "stockWidth");
         auto *height = item(window->contentItem(), "stockHeight");
         auto *printerMargins = item(window->contentItem(), "usePrinterMargins");
-        QVERIFY(units && width && height && printerMargins);
+        auto *showPrintDialog = item(window->contentItem(), "showWindowsPrintDialog");
+        QVERIFY(units && width && height && printerMargins && showPrintDialog);
+        QVERIFY(!showPrintDialog->property("checked").toBool());
+#ifdef Q_OS_WIN
+        press("showWindowsPrintDialog");
+        QVERIFY(showPrintDialog->property("checked").toBool());
+#else
+        QVERIFY(!showPrintDialog->isVisible());
+#endif
         QVERIFY(printerMargins->property("checked").toBool());
         press("usePrinterMargins");
         QVERIFY(!printerMargins->property("checked").toBool());
@@ -1268,6 +1288,9 @@ private slots:
         QCOMPARE(backend.printSettings().value("unit").toString(), QString("mm"));
         Backend reopened(dir.filePath("libraries.json"), nullptr, &credentials);
         QVERIFY(!reopened.printSettings().value("usePrinterMargins").toBool());
+#ifdef Q_OS_WIN
+        QVERIFY(reopened.printSettings().value("showWindowsPrintDialog").toBool());
+#endif
         QCOMPARE(backend.newTemplate().value("width").toDouble(), 31.75);
 
 

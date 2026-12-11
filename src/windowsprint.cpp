@@ -15,10 +15,10 @@
 #include <string>
 
 namespace {
-struct PrintDialog {
+struct PrintSelection {
     PRINTDLGEXW data{};
 
-    ~PrintDialog() {
+    ~PrintSelection() {
         if (data.hDC)
             DeleteDC(data.hDC);
         if (data.hDevMode)
@@ -50,6 +50,33 @@ HGLOBAL printerSelection(const QString &name) {
     std::copy(printer.cbegin(), printer.cend(), strings + deviceOffset);
     GlobalUnlock(memory);
     return memory;
+}
+
+bool openPrinterDevice(PRINTDLGEXW &selection, const QString &printer) {
+    if (printer.isEmpty())
+        return false;
+    auto name = printer.toStdWString();
+    HANDLE queue = nullptr;
+    if (!OpenPrinterW(name.data(), &queue, nullptr))
+        return false;
+    const auto closeQueue = qScopeGuard([&] { ClosePrinter(queue); });
+    const LONG size = DocumentPropertiesW(nullptr, queue, name.data(), nullptr, nullptr, 0);
+    if (size <= 0)
+        return false;
+
+    selection.hDevMode = GlobalAlloc(GHND, size);
+    if (!selection.hDevMode)
+        return false;
+    auto *settings = static_cast<DEVMODEW *>(GlobalLock(selection.hDevMode));
+    if (!settings)
+        return false;
+    const auto unlockSettings = qScopeGuard([&] { GlobalUnlock(selection.hDevMode); });
+    if (DocumentPropertiesW(nullptr, queue, name.data(), settings, nullptr, DM_OUT_BUFFER) != IDOK)
+        return false;
+    if (settings->dmFields & DM_COPIES)
+        settings->dmCopies = 1;
+    selection.hDC = CreateDCW(L"WINSPOOL", name.c_str(), nullptr, settings);
+    return selection.hDC != nullptr;
 }
 
 QPointF dotsPerMillimeter(HDC device) {
@@ -134,24 +161,28 @@ bool WindowsPrint::drawLabelMarks(HDC device, const QList<QRectF> &marks, const 
 }
 
 WindowsPrint::Result WindowsPrint::printLabels(const QString &printer, const QString &title, const QSizeF &stock,
-                                             double topInsetMm, const QList<QList<QRectF>> &pages) {
-    PrintDialog dialog;
-    auto &selection = dialog.data;
-    selection.lStructSize = sizeof(selection);
-    auto *window = QGuiApplication::focusWindow();
-    selection.hwndOwner = window ? reinterpret_cast<HWND>(window->winId()) : GetDesktopWindow();
-    selection.Flags = PD_RETURNDC | PD_USEDEVMODECOPIESANDCOLLATE | PD_NOPAGENUMS | PD_NOSELECTION | PD_NOCURRENTPAGE;
-    selection.nStartPage = START_PAGE_GENERAL;
-    selection.nCopies = 1;
+                                             double topInsetMm, const QList<QList<QRectF>> &pages, bool showDialog) {
+    PrintSelection target;
+    auto &selection = target.data;
     if (!printer.isEmpty()) {
         selection.hDevNames = printerSelection(printer);
         if (!selection.hDevNames)
             return {Status::StartError};
     }
-    if (FAILED(PrintDlgExW(&selection)))
+    if (showDialog) {
+        selection.lStructSize = sizeof(selection);
+        auto *window = QGuiApplication::focusWindow();
+        selection.hwndOwner = window ? reinterpret_cast<HWND>(window->winId()) : GetDesktopWindow();
+        selection.Flags = PD_RETURNDC | PD_USEDEVMODECOPIESANDCOLLATE | PD_NOPAGENUMS | PD_NOSELECTION | PD_NOCURRENTPAGE;
+        selection.nStartPage = START_PAGE_GENERAL;
+        selection.nCopies = 1;
+        if (FAILED(PrintDlgExW(&selection)))
+            return {Status::StartError};
+        if (selection.dwResultAction != PD_RESULT_PRINT)
+            return {Status::Cancelled};
+    } else if (!openPrinterDevice(selection, printer)) {
         return {Status::StartError};
-    if (selection.dwResultAction != PD_RESULT_PRINT)
-        return {Status::Cancelled};
+    }
     if (!selection.hDC)
         return {Status::StartError};
 
