@@ -21,11 +21,10 @@ int main(int argc, char *argv[]) {
     app.setApplicationName("Chiroprinter");
     app.setApplicationVersion(updates.version());
 
-    // Matches the window to chiroprinter.desktop, so the compositor (Wayland app_id)
-    // and the launcher pick up the installed icon. The compiled-in copy covers
-    // a run from build/, and needs qt6-svg's icon engine.
+    // Match the Wayland app ID to the desktop entry and use the bundled logo
+    // for window icons on both platforms.
     app.setDesktopFileName("chiroprinter");
-    app.setWindowIcon(QIcon::fromTheme("chiroprinter", QIcon(":/chiroprinter.svg")));
+    app.setWindowIcon(QIcon(":/chiroprinter.png"));
 
     QQuickStyle::setStyle("Fusion");
 

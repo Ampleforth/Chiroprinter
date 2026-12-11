@@ -17,7 +17,7 @@ bin/test
 ./build/chiroprinter
 ```
 
-To add it to the application launcher, run `cmake --install build --prefix ~/.local`.
+To install Chiroprinter and its book-spine icon in the application launcher, run `cmake --install build --prefix ~/.local`.
 
 ## Set up Koha and your printer
 

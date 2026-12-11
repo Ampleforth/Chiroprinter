@@ -50,6 +50,14 @@ set_tests_properties(chiroprinter_tests PROPERTIES
 # before it is packaged; a package installs the same files under /usr.
 include(GNUInstallDirs)
 install(TARGETS chiroprinter RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
-install(FILES share/chiroprinter.desktop DESTINATION ${CMAKE_INSTALL_DATADIR}/applications)
-install(FILES share/chiroprinter.svg DESTINATION ${CMAKE_INSTALL_DATADIR}/icons/hicolor/scalable/apps)
+set(icon_install_dir "${CMAKE_INSTALL_DATADIR}/icons/hicolor/256x256/apps")
+install(FILES share/chiroprinter.png DESTINATION "${icon_install_dir}")
+string(CONFIGURE [=[
+    set(CHIROPRINTER_ICON_PATH "@icon_install_dir@/chiroprinter.png")
+    cmake_path(ABSOLUTE_PATH CHIROPRINTER_ICON_PATH BASE_DIRECTORY "${CMAKE_INSTALL_PREFIX}" NORMALIZE)
+    set(desktop_file "@CMAKE_INSTALL_DATADIR@/applications/chiroprinter.desktop")
+    cmake_path(ABSOLUTE_PATH desktop_file BASE_DIRECTORY "${CMAKE_INSTALL_PREFIX}" NORMALIZE)
+    configure_file("@CMAKE_CURRENT_SOURCE_DIR@/share/chiroprinter.desktop.in" "$ENV{DESTDIR}${desktop_file}" @ONLY)
+]=] desktop_install_code @ONLY)
+install(CODE "${desktop_install_code}")
 install(FILES LICENSE THIRD-PARTY-NOTICES DESTINATION ${CMAKE_INSTALL_DATADIR}/licenses/chiroprinter)

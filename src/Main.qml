@@ -548,7 +548,7 @@ ApplicationWindow {
                 Image {
                     Layout.preferredWidth: 32
                     Layout.preferredHeight: 32
-                    source: "qrc:/chiroprinter.svg"
+                    source: "qrc:/chiroprinter.png"
                     fillMode: Image.PreserveAspectFit
                 }
                 Label { text: qsTr("Chiroprinter"); font.pixelSize: 24; font.bold: true }
@@ -1563,7 +1563,7 @@ ApplicationWindow {
                             Layout.preferredWidth: 36
                             Layout.preferredHeight: 36
                             fillMode: Image.PreserveAspectFit
-                            source: "qrc:/chiroprinter.svg"
+                            source: "qrc:/chiroprinter.png"
                         }
                         Label {
                             objectName: "aboutAppName"
@@ -1645,7 +1645,7 @@ ApplicationWindow {
                             Layout.preferredHeight: 20
                             sourceSize: Qt.size(20, 20)
                             fillMode: Image.PreserveAspectFit
-                            source: "qrc:/chiroprinter.svg"
+                            source: "qrc:/chiroprinter.png"
                         }
                         Label { text: qsTr("More Info:") }
                         Button {
