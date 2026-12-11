@@ -4,7 +4,7 @@ Chiroprinter helps library catalogers print book spine labels from Koha. Scan a 
 
 Open the question-mark button next to Settings, or press F1, for the in-app setup and printing walkthrough.
 
-The screenshots show a batch of fictional books in the default Dracula theme.
+The screenshots show sample catalog records in the default Dracula theme. The scan queue uses fictional titles.
 
 ![Scan queue with two fictional books and branch-specific template dropdowns](docs/screenshots/scan-and-templates.png)
 
@@ -59,7 +59,7 @@ Open the **Settings** gear, select **Share configuration**, and choose **Export�
 3. Select **Review labels**. Check each preview and make any final edits. These edits apply to this batch. If Koha omits a field, you can fill it in during review.
 4. Select **Print batch** to send all reviewed labels in scan order as one print job. Use **New batch** to clear the queue and start again.
 
-![Batch review with two editable labels and their print previews](docs/screenshots/review-labels.png)
+![Batch review with editable spine labels for 1984 and Fahrenheit 451](docs/screenshots/review-labels.png)
 
 Chiroprinter prints one label per page at actual size, at the top-left of the printer’s available area, with a 1/8-inch design inset on each side. On Windows, use the printer driver’s label stock settings in the print dialog. The batch uses one stock size. If labels in the batch have different dimensions, choose stock big enough for the largest width and height. Test the first job on the target stock before production use.
 
