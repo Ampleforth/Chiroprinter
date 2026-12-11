@@ -43,9 +43,8 @@ public:
     Q_INVOKABLE bool saveTemplate(const QString &branchId, const QVariantMap &label);
     Q_INVOKABLE bool cloneTemplate(const QString &branchId, const QVariantMap &label);
     Q_INVOKABLE bool removeTemplate(const QString &branchId, const QString &id);
-    Q_INVOKABLE void lookup(const QString &branchId, const QString &barcode);
+    Q_INVOKABLE void lookup(const QString &barcode);
     Q_INVOKABLE void clearItem();
-    Q_INVOKABLE void demo();
     Q_INVOKABLE QVariantMap newTemplate() const;
     Q_INVOKABLE QVariantList matchingTemplates(const QVariantList &templates, const QVariantMap &item) const;
     Q_INVOKABLE QVariantList resolve(const QVariantMap &label, const QVariantMap &item) const;

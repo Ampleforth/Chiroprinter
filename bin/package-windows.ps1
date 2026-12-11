@@ -55,7 +55,7 @@ foreach ($license in @("LGPL-3.0-only.txt", "GPL-3.0-only.txt")) {
     Invoke-WebRequest "https://raw.githubusercontent.com/qt/qtbase/v6.8.3/LICENSES/$license" -OutFile (Join-Path $package $license)
 }
 @'
-Chiroprinter 0.1.0-beta.1 for Windows x64
+Chiroprinter 0.1.0-beta.2 for Windows x64
 
 Extract this folder and open Chiroprinter.exe. Keep the DLLs and subfolders
 with the executable. Configure Koha and your printer through the Settings gear.

@@ -14,6 +14,7 @@
 #include <QPrintDialog>
 #include <QPrinter>
 #include <QPrinterInfo>
+#include <QtMath>
 #include <QRegularExpression>
 #include <QSaveFile>
 #include <QStandardPaths>
@@ -22,6 +23,7 @@
 
 namespace {
 constexpr int pixelsPerMm = 12;
+constexpr double labelInsetMm = 25.4 / 8.0;
 const QStringList draculaFields{"#8be9fd", "#ff79c6", "#50fa7b", "#bd93f9",
                                 "#ffb86c", "#f1fa8c", "#ff5555", "#f8f8f2"};
 
@@ -77,7 +79,19 @@ QString trimField(QString value, const QVariantMap &line) {
     const auto delimiter = line.value("trimDelimiter").toString();
     if (mode.isEmpty() || delimiter.isEmpty())
         return value;
-    const auto index = mode.endsWith("Last") ? value.lastIndexOf(delimiter) : value.indexOf(delimiter);
+    qsizetype index = -1;
+    if (mode.endsWith("Last")) {
+        index = value.lastIndexOf(delimiter);
+    } else {
+        const int count = mode.endsWith("Nth") ? qBound(1, line.value("trimOccurrence").toInt(), 1024) : 1;
+        qsizetype start = 0;
+        for (int i = 0; i < count; ++i) {
+            index = value.indexOf(delimiter, start);
+            if (index < 0)
+                return value;
+            start = index + delimiter.size();
+        }
+    }
     if (index < 0)
         return value;
     return mode.startsWith("before") ? value.left(index) : value.mid(index + delimiter.size());
@@ -106,7 +120,7 @@ RenderedLabel render(const QVariantMap &label, const QVariantList &lines, bool c
     QPainter painter(&image);
     painter.setRenderHint(QPainter::TextAntialiasing);
     painter.setPen(Qt::black);
-    const int margin = pixelsPerMm * 2;
+    const int margin = qCeil(pixelsPerMm * labelInsetMm);
     const int width = image.width() - margin * 2;
     int y = margin;
     bool fits = true;
@@ -329,6 +343,7 @@ QVariantMap shareableTemplate(const QVariantMap &label) {
         for (const auto *key : {"bold", "split", "uppercase", "suffix"})
             line.insert(key, source.value(key).toBool());
         line.insert("trimCount", qMax(1, source.value("trimCount", 3).toInt()));
+        line.insert("trimOccurrence", source.value("trimOccurrence", 1).toInt());
         lines.append(line);
     }
     result.insert("lines", lines);
@@ -498,10 +513,13 @@ QString Backend::validateTemplate(const QVariantMap &label) const {
             if (count < 1 || count > 1024)
                 return tr("Enter a trim length from 1 to 1024 characters.");
         } else if (!trimMode.isEmpty()) {
-            static const QStringList modes{"beforeFirst", "afterFirst", "beforeLast", "afterLast"};
+            static const QStringList modes{"beforeFirst", "afterFirst", "beforeNth", "afterNth", "beforeLast", "afterLast"};
             const auto delimiter = settings.value("trimDelimiter").toString();
             if (!modes.contains(trimMode) || delimiter.isEmpty() || delimiter.size() > 80)
                 return tr("Choose a trim rule and enter a delimiter between 1 and 80 characters.");
+            const auto occurrence = settings.value("trimOccurrence", 1).toInt();
+            if (trimMode.endsWith("Nth") && (occurrence < 1 || occurrence > 1024))
+                return tr("Enter a delimiter occurrence between 1 and 1024.");
         }
     }
     return {};
@@ -566,16 +584,10 @@ void Backend::clearItem() {
     emit lookupChanged();
 }
 
-void Backend::lookup(const QString &branchId, const QString &input) {
+void Backend::lookup(const QString &input) {
     if (busy())
         return;
     clearItem();
-    const auto index = findId(m_branches, branchId);
-    if (index < 0) {
-        report(tr("Choose a branch before scanning."));
-        emit lookupFinished({}, m_status);
-        return;
-    }
     const auto barcode = input.trimmed();
     if (barcode.isEmpty() || !safeValue(barcode)) {
         report(tr("Enter a valid item barcode."));
@@ -620,15 +632,6 @@ void Backend::completeLookup(const QVariantMap &item, const QString &message) {
     report(message);
     emit lookupChanged();
     emit lookupFinished(item, item.isEmpty() ? message : QString());
-}
-
-void Backend::demo() {
-    if (busy())
-        return;
-    m_item = {{"AB", "100012345"}, {"AJ", "The Library Book"}, {"AQ", "MAIN"}, {"AP", "MAIN"},
-              {"CR", "NONFICTION"}, {"CS", "027.4794 ORL 2018"}, {"ZL", "STACKS"}};
-    report(tr("Sample item loaded."));
-    emit lookupChanged();
 }
 
 QVariantList Backend::matchingTemplates(const QVariantList &templates, const QVariantMap &item) const {
@@ -716,20 +719,21 @@ bool Backend::printBatch(const QVariantList &jobs) {
         stock = stock.expandedTo(size);
         pages.append({size, std::move(drawn.image)});
     }
-    QPrinter printer(QPrinter::HighResolution);
     const auto preferred = m_printSettings.value("printer").toString();
-    if (!preferred.isEmpty()) {
-        if (!printerNames().contains(preferred)) {
-            report(tr("The saved printer is unavailable. Choose another printer in Print settings."));
-            return false;
-        }
-        printer.setPrinterName(preferred);
+    const auto driver = preferred.isEmpty() ? QPrinterInfo::defaultPrinter() : QPrinterInfo::printerInfo(preferred);
+    if (!preferred.isEmpty() && driver.isNull()) {
+        report(tr("The saved printer is unavailable. Choose another printer in Print settings."));
+        return false;
     }
+    QPrinter printer(driver, QPrinter::HighResolution);
     printer.setDocName(tr("Spine labels"));
+#ifndef Q_OS_WIN
     printer.setPageSize(QPageSize(stock, QPageSize::Millimeter, tr("Spine labels"), QPageSize::ExactMatch));
     auto layout = printer.pageLayout();
     layout.setMargins(layout.minimumMargins());
     printer.setPageLayout(layout);
+#endif
+    // Windows roll printers need their driver-provided form and settings in the native dialog.
     QPrintDialog dialog(&printer);
     dialog.setOption(QAbstractPrintDialog::PrintPageRange, false);
     dialog.setOption(QAbstractPrintDialog::PrintCurrentPage, false);
@@ -737,14 +741,13 @@ bool Backend::printBatch(const QVariantList &jobs) {
     if (dialog.exec() != QDialog::Accepted)
         return false;
     const auto printable = printer.pageLayout().paintRect(QPageLayout::Millimeter);
-    const double left = qMax(0., printable.left() - 2);
-    const double top = qMax(0., printable.top() - 2);
-    if (printable.right() + 0.15 < left + stock.width() - 2
-        || printable.bottom() + 0.15 < top + stock.height() - 2) {
+    const double left = qMax(0., printable.left() - labelInsetMm);
+    const double top = qMax(0., printable.top() - labelInsetMm);
+    if (printable.right() + 0.15 < left + stock.width() - labelInsetMm
+        || printable.bottom() + 0.15 < top + stock.height() - labelInsetMm) {
         report(tr("The selected printer's printable area is too small. Check the paper size and margins."));
         return false;
     }
-    printer.setFullPage(true);
     QPainter painter;
     if (!painter.begin(&printer)) {
         report(tr("Could not start the print job."));
@@ -759,7 +762,28 @@ bool Backend::printBatch(const QVariantList &jobs) {
             return false;
         }
         const auto &page = pages.at(i);
-        painter.drawImage(QRectF(left * x, top * y, page.size.width() * x, page.size.height() * y), page.image);
+        // Send black marks only. An opaque white/gray raster can cause dithering on thermal drivers.
+        const double leftPx = (left - printable.left()) * x;
+        const double topPx = (top - printable.top()) * y;
+        const double scaleX = page.size.width() * x / page.image.width();
+        const double scaleY = page.size.height() * y / page.image.height();
+        QList<QRectF> marks;
+        for (int row = 0; row < page.image.height(); ++row) {
+            const auto *pixels = reinterpret_cast<const QRgb *>(page.image.constScanLine(row));
+            int run = -1;
+            for (int col = 0; col <= page.image.width(); ++col) {
+                const bool black = col < page.image.width() && qGray(pixels[col]) < 128;
+                if (black && run < 0) {
+                    run = col;
+                } else if (!black && run >= 0) {
+                    marks.append(QRectF(leftPx + run * scaleX, topPx + row * scaleY, (col - run) * scaleX, scaleY));
+                    run = -1;
+                }
+            }
+        }
+        painter.setPen(Qt::NoPen);
+        painter.setBrush(Qt::black);
+        painter.drawRects(marks.constData(), static_cast<int>(marks.size()));
     }
     if (!painter.end() || printer.printerState() == QPrinter::Error) {
         report(tr("The print job failed. Check the printer queue before retrying."));

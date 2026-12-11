@@ -12,11 +12,18 @@ ApplicationWindow {
     minimumHeight: 590
     visible: true
     title: qsTr("Chiroprinter Beta")
-    color: theme.background
-    Material.theme: theme.light ? Material.Light : Material.Dark
-    Material.accent: theme.accent
-    Material.background: theme.background
-    Material.foreground: theme.foreground
+    readonly property color backgroundColor: "#282a36"
+    readonly property color foregroundColor: "#f8f8f2"
+    readonly property color selectionColor: "#bd93f9"
+    readonly property color editColor: "#f1fa8c"
+    readonly property color copyColor: "#8be9fd"
+    readonly property color dangerColor: "#ff5555"
+    color: backgroundColor
+    Material.theme: Material.Dark
+    Material.accent: selectionColor
+    Material.background: backgroundColor
+    Material.foreground: foregroundColor
+    Overlay.modal: Rectangle { color: "#b021222c" }
 
     property int mode: 0
     property int stage: 0
@@ -25,9 +32,9 @@ ApplicationWindow {
     property var results: []
     property var selected: Object.create(null)
     property var reviewJobs: []
-    property bool sample: false
+    property bool autoQuery: false
     property bool batchBusy: false
-    property int countFinished: 0
+    readonly property int countFinished: results.filter(row => row.done).length
     property string currentBarcode: ""
     property string batchNote: ""
     readonly property var branch: backend.branches.find(entry => entry.id === branchId) || ({})
@@ -36,17 +43,7 @@ ApplicationWindow {
         optionsFor(row.record).some(label => label.id === selected[row.barcode]))
 
     function selectBranch(id) {
-        if (branchId === id)
-            return
         branchId = id
-        stage = 0
-        results = []
-        selected = Object.create(null)
-        reviewJobs = []
-        sample = false
-        backend.clearItem()
-        if (mode === 0)
-            barcode.forceActiveFocus()
     }
 
     function resetBatch() {
@@ -55,14 +52,13 @@ ApplicationWindow {
         selected = Object.create(null)
         reviewJobs = []
         batchNote = ""
-        sample = false
         stage = 0
         barcode.clear()
         backend.clearItem()
         goTo(0)
     }
 
-    function addBarcode() {
+    function queueInput() {
         const value = barcode.text.trim()
         if (!value)
             return
@@ -73,53 +69,62 @@ ApplicationWindow {
             batchNote = ""
         }
         barcode.clear()
+    }
+
+    function addBarcode() {
+        queueInput()
+        if (autoQuery)
+            startQueries(false)
         barcode.forceActiveFocus()
     }
 
     function submit() {
-        if (!branchId || batchBusy)
+        if (batchBusy)
             return
-        addBarcode()
+        queueInput()
         if (!queued.length)
             return
-        sample = false
-        selected = Object.create(null)
-        reviewJobs = []
-        batchNote = ""
-        results = queued.map(value => ({barcode: value, record: {}, error: "", done: false}))
-        countFinished = 0
-        stage = 1
-        batchBusy = true
-        fetchNext()
+        if (!autoQuery)
+            stage = 1
+        startQueries(true)
+        if (autoQuery)
+            barcode.forceActiveFocus()
+    }
+
+    function startQueries(retryFailures) {
+        const previous = results
+        results = queued.map(value => {
+            const row = previous.find(entry => entry.barcode === value)
+            return row && !(retryFailures && row.error) ? row
+                : {barcode: value, record: {}, error: "", done: false}
+        })
+        if (!batchBusy && results.some(row => !row.done)) {
+            batchBusy = true
+            fetchNext()
+        }
     }
 
     function fetchNext() {
-        if (countFinished >= results.length) {
+        const pending = results.find(row => !row.done)
+        if (!pending) {
             batchBusy = false
             return
         }
-        currentBarcode = results[countFinished].barcode
-        backend.lookup(branchId, currentBarcode)
+        currentBarcode = pending.barcode
+        backend.lookup(currentBarcode)
     }
 
-    function loadSample() {
-        sample = true
-        backend.demo()
-        const first = Object.assign({}, backend.item)
-        const second = Object.assign({}, first, {AB: "100012346", AJ: "A History of Reading", CS: "028 MAN 1996"})
-        results = [first, second].map(record => ({barcode: record.AB, record: record, error: "", done: true}))
-        selected = Object.create(null)
-        reviewJobs = []
-        batchNote = ""
-        stage = 1
+    function branchFor(record) {
+        const code = String(record.AQ || "").trim().toUpperCase()
+        if (!code)
+            return null
+        const matches = backend.branches.filter(entry => entry.name.trim().toUpperCase() === code)
+        return matches.length === 1 ? matches[0] : null
     }
 
     function optionsFor(record) {
-        if (!record.AB)
-            return []
-        if (sample && templates.length === 0)
-            return [Object.assign(backend.newTemplate(), {id: "sample", name: qsTr("Sample spine label")})]
-        return backend.matchingTemplates(templates, record)
+        const matchedBranch = record.AB ? branchFor(record) : null
+        return matchedBranch ? backend.matchingTemplates(matchedBranch.templates || [], record) : []
     }
 
     function selectTemplate(value, id) {
@@ -130,8 +135,11 @@ ApplicationWindow {
 
     function removeResult(value) {
         results = results.filter(row => row.barcode !== value)
-        if (!sample)
-            queued = queued.filter(entry => entry !== value)
+        queued = queued.filter(entry => entry !== value)
+        const choices = Object.assign(Object.create(null), selected)
+        delete choices[value]
+        selected = choices
+        reviewJobs = reviewJobs.filter(job => job.barcode !== value)
     }
 
     function prepareReview() {
@@ -157,10 +165,8 @@ ApplicationWindow {
         function onLookupFinished(item, error) {
             if (!win.batchBusy)
                 return
-            const updated = win.results.slice()
-            updated[win.countFinished] = {barcode: win.currentBarcode, record: item, error: error, done: true}
-            win.results = updated
-            win.countFinished++
+            win.results = win.results.map(row => row.barcode === win.currentBarcode
+                ? {barcode: row.barcode, record: item, error: error, done: true} : row)
             Qt.callLater(win.fetchNext)
         }
     }
@@ -189,8 +195,8 @@ ApplicationWindow {
     }
 
     component Panel: Rectangle {
-        color: Qt.tint(theme.background, Qt.alpha(theme.foreground, 0.045))
-        border.color: Qt.alpha(theme.foreground, 0.16)
+        color: Qt.tint(win.backgroundColor, Qt.alpha(win.foregroundColor, 0.045))
+        border.color: Qt.alpha(win.foregroundColor, 0.16)
         radius: theme.radius
     }
 
@@ -208,7 +214,7 @@ ApplicationWindow {
             width: Math.min(parent.width, 38)
             height: Math.min(parent.height, 38)
             radius: theme.radius
-            color: action.down ? "#54586e" : action.hovered || theme.light ? "#282a36" : "transparent"
+            color: action.down ? "#54586e" : action.hovered ? "#44475a" : "transparent"
             border.color: action.activeFocus ? action.icon.color : "transparent"
         }
     }
@@ -250,7 +256,7 @@ ApplicationWindow {
                         Layout.fillWidth: true
                         Layout.fillHeight: true
                         icon.source: "qrc:/pencil.svg"
-                        icon.color: "#bd93f9"
+                        icon.color: win.editColor
                         Accessible.name: qsTr("Rename branch %1").arg(tableRow.branchName)
                         hint: qsTr("Rename")
                         enabled: !win.batchBusy
@@ -262,12 +268,85 @@ ApplicationWindow {
                         Layout.fillWidth: true
                         Layout.fillHeight: true
                         icon.source: "qrc:/trash.svg"
-                        icon.color: "#ff5555"
+                        icon.color: win.dangerColor
                         Accessible.name: qsTr("Delete branch %1").arg(tableRow.branchName)
                         hint: qsTr("Delete branch")
                         enabled: !win.batchBusy
                         onClicked: tableRow.remove()
                     }
+                }
+            }
+        }
+    }
+
+    component QueryProgress: RowLayout {
+        BusyIndicator { running: parent.visible; Layout.preferredHeight: 32; Layout.preferredWidth: 32 }
+        Caption { text: qsTr("%1 of %2 looked up").arg(win.countFinished).arg(win.results.length) }
+    }
+
+    component ResultList: ListView {
+        id: resultList
+        property bool showDetails: false
+        clip: true
+        spacing: 8
+        ScrollBar.vertical: ScrollBar {}
+        delegate: Panel {
+            id: resultRow
+            required property var modelData
+            readonly property var matchedBranch: win.branchFor(modelData.record)
+            readonly property var options: win.optionsFor(modelData.record)
+            width: ListView.view.width - 12
+            height: resultContents.implicitHeight + 18
+            RowLayout {
+                id: resultContents
+                anchors.fill: parent
+                anchors.margins: 9
+                ColumnLayout {
+                    Layout.fillWidth: true
+                    Label {
+                        Layout.fillWidth: true
+                        text: resultRow.modelData.record.AJ || resultRow.modelData.barcode
+                        elide: Text.ElideRight
+                        font.bold: true
+                    }
+                    Caption {
+                        Layout.fillWidth: true
+                        visible: resultList.showDetails
+                        text: resultRow.modelData.error || (resultRow.modelData.done
+                            ? qsTr("Barcode %1  ·  Home Library %2").arg(resultRow.modelData.barcode).arg(resultRow.modelData.record.AQ || "—")
+                            : qsTr("Waiting for lookup…"))
+                    }
+                    Caption {
+                        Layout.fillWidth: true
+                        visible: resultList.showDetails && !!resultRow.modelData.record.AB && !resultRow.matchedBranch
+                        text: qsTr("Add a branch whose name matches the Home Library code.")
+                    }
+                    Caption {
+                        Layout.fillWidth: true
+                        visible: resultList.showDetails && !!resultRow.modelData.record.AB && resultRow.modelData.record.AB !== resultRow.modelData.barcode
+                        text: qsTr("Barcode on record in Koha: %1").arg(resultRow.modelData.record.AB || "")
+                    }
+                }
+                ComboBox {
+                    objectName: visible ? "matchingTemplate" : ""
+                    Layout.preferredWidth: Math.min(250, resultRow.width * 0.42)
+                    visible: resultList.showDetails && !!resultRow.modelData.record.AB
+                    enabled: resultRow.options.length > 0
+                    model: resultRow.options
+                    textRole: "name"
+                    valueRole: "id"
+                    currentIndex: resultRow.options.findIndex(entry => entry.id === win.selected[resultRow.modelData.barcode])
+                    displayText: currentIndex >= 0 ? currentText : count ? qsTr("Select template") : qsTr("No matching templates")
+                    Accessible.name: qsTr("Template for %1").arg(resultRow.modelData.record.AJ || resultRow.modelData.barcode)
+                    onActivated: win.selectTemplate(resultRow.modelData.barcode, currentValue)
+                }
+                ActionIcon {
+                    icon.source: "qrc:/trash.svg"
+                    icon.color: win.dangerColor
+                    Accessible.name: qsTr("Remove barcode %1").arg(resultRow.modelData.barcode)
+                    hint: qsTr("Remove item")
+                    enabled: !win.batchBusy
+                    onClicked: win.removeResult(resultRow.modelData.barcode)
                 }
             }
         }
@@ -325,6 +404,7 @@ ApplicationWindow {
         }
 
         RowLayout {
+            visible: win.mode === 2
             Label { text: qsTr("Branch") }
             ComboBox {
                 id: branchSelect
@@ -354,13 +434,16 @@ ApplicationWindow {
                             anchors.fill: parent
                             spacing: 18
                             Panel {
-                                Layout.preferredWidth: 355
+                                Layout.preferredWidth: 285
                                 Layout.fillHeight: true
                                 ColumnLayout {
                                     anchors.fill: parent
                                     anchors.margins: 20
                                     Label { text: qsTr("Scan books"); font.pixelSize: 22; font.bold: true }
-                                    Caption { Layout.fillWidth: true; text: qsTr("Scan each barcode or type it and press Enter to add it to the batch.") }
+                                    Caption {
+                                        Layout.fillWidth: true
+                                        text: qsTr("Scan each barcode or type it and press Enter to add it to the batch.")
+                                    }
                                     TextField {
                                         id: barcode
                                         objectName: "barcode"
@@ -369,19 +452,21 @@ ApplicationWindow {
                                         selectByMouse: true
                                         onAccepted: win.addBarcode()
                                     }
-                                    RowLayout {
-                                        Button { text: qsTr("Add barcode"); enabled: barcode.text.trim().length > 0; onClicked: win.addBarcode() }
-                                        Button {
-                                            text: qsTr("Try a sample")
-                                            onClicked: win.loadSample()
-                                        }
+                                    Button {
+                                        text: qsTr("Add barcode")
+                                        enabled: barcode.text.trim().length > 0
+                                        onClicked: win.addBarcode()
                                     }
                                     Caption {
                                         Layout.fillWidth: true
-                                        visible: !win.branchId
-                                        text: qsTr("Add a branch to manage its templates.")
+                                        visible: backend.branches.length === 0
+                                        text: qsTr("Add branches named for their Koha Home Library codes to use templates.")
                                     }
-                                    Button { visible: !win.branchId; text: qsTr("Add branch"); onClicked: branchEditor.edit({}) }
+                                    Button {
+                                        visible: backend.branches.length === 0
+                                        text: qsTr("Add branch")
+                                        onClicked: branchEditor.edit({})
+                                    }
                                     Item { Layout.fillHeight: true }
                                 }
                             }
@@ -391,43 +476,57 @@ ApplicationWindow {
                                 ColumnLayout {
                                     anchors.fill: parent
                                     anchors.margins: 20
-                                    Label { text: qsTr("Barcode queue"); font.pixelSize: 22; font.bold: true }
+                                    RowLayout {
+                                        Layout.fillWidth: true
+                                        Label { text: qsTr("Barcode queue"); font.pixelSize: 22; font.bold: true }
+                                        Item { Layout.fillWidth: true }
+                                        QueryProgress { visible: win.autoQuery && win.batchBusy }
+                                    }
                                     Caption {
                                         Layout.fillWidth: true
-                                        text: win.queued.length ? qsTr("%1 barcode(s) ready to submit.").arg(win.queued.length)
+                                        text: win.queued.length ? qsTr("%1 barcode(s) in queue.").arg(win.queued.length)
                                                                 : qsTr("Scanned barcodes appear here.")
                                     }
-                                    ListView {
+                                    ResultList {
                                         Layout.fillWidth: true
                                         Layout.fillHeight: true
-                                        clip: true
-                                        model: win.queued
-                                        delegate: RowLayout {
-                                            id: queuedRow
-                                            required property string modelData
-                                            required property int index
-                                            width: ListView.view.width - 12
-                                            Label { text: queuedRow.modelData; Layout.fillWidth: true }
-                                            Button {
-                                                text: qsTr("Remove")
-                                                Accessible.name: qsTr("Remove barcode %1").arg(queuedRow.modelData)
-                                                onClicked: win.queued = win.queued.filter((entry, index) => index !== queuedRow.index)
+                                        showDetails: win.autoQuery
+                                        model: showDetails ? win.results
+                                            : win.queued.map(value => ({barcode: value, record: {}, error: "", done: false}))
+                                    }
+                                    RowLayout {
+                                        Layout.fillWidth: true
+                                        CheckBox {
+                                            objectName: "autoQuery"
+                                            text: qsTr("Auto-Query")
+                                            checked: win.autoQuery
+                                            enabled: !win.batchBusy
+                                            onToggled: {
+                                                win.autoQuery = checked
+                                                if (checked)
+                                                    win.startQueries(false)
+                                                barcode.forceActiveFocus()
                                             }
                                         }
-                                        ScrollBar.vertical: ScrollBar {}
-                                    }
-                                    Button {
-                                        objectName: "submitBatch"
-                                        Layout.alignment: Qt.AlignRight
-                                        text: qsTr("Submit to Koha")
-                                        enabled: win.queued.length > 0 && !!win.branchId
-                                        onClicked: win.submit()
+                                        Button {
+                                            objectName: "submitBatch"
+                                            text: qsTr("Submit to Koha")
+                                            enabled: !win.batchBusy && (win.queued.length > 0 || barcode.text.trim().length > 0)
+                                            onClicked: win.submit()
+                                        }
+                                        Item { Layout.fillWidth: true }
+                                        Button {
+                                            objectName: "reviewAutoBatch"
+                                            text: qsTr("Review labels")
+                                            visible: win.autoQuery
+                                            enabled: win.canReview
+                                            onClicked: win.prepareReview()
+                                        }
                                     }
                                 }
                             }
                         }
                     }
-
                     Item {
                         Panel {
                             anchors.fill: parent
@@ -438,72 +537,13 @@ ApplicationWindow {
                                     Layout.fillWidth: true
                                     Label { text: qsTr("Choose templates"); font.pixelSize: 22; font.bold: true }
                                     Item { Layout.fillWidth: true }
-                                    BusyIndicator { visible: win.batchBusy; running: visible; Layout.preferredHeight: 36; Layout.preferredWidth: 36 }
-                                    Caption {
-                                        text: qsTr("%1 of %2 looked up").arg(win.countFinished).arg(win.results.length)
-                                        visible: win.batchBusy
-                                    }
+                                    QueryProgress { visible: win.batchBusy }
                                 }
-                                ListView {
+                                ResultList {
                                     Layout.fillWidth: true
                                     Layout.fillHeight: true
+                                    showDetails: true
                                     model: win.results
-                                    clip: true
-                                    spacing: 8
-                                    delegate: Panel {
-                                        id: resultRow
-                                        required property var modelData
-                                        readonly property var options: win.optionsFor(modelData.record)
-                                        width: ListView.view.width - 14
-                                        height: resultContents.implicitHeight + 18
-                                        RowLayout {
-                                            id: resultContents
-                                            anchors.fill: parent
-                                            anchors.margins: 9
-                                            ColumnLayout {
-                                                Layout.fillWidth: true
-                                                Label {
-                                                    Layout.fillWidth: true
-                                                    text: resultRow.modelData.record.AJ || resultRow.modelData.barcode
-                                                    elide: Text.ElideRight
-                                                    font.bold: true
-                                                }
-                                                Caption {
-                                                    Layout.fillWidth: true
-                                                    text: resultRow.modelData.error ||
-                                                        (resultRow.modelData.done && resultRow.modelData.record.AB
-                                                         ? qsTr("Barcode %1  ·  Permanent location %2  ·  Current location %3")
-                                                            .arg(resultRow.modelData.barcode).arg(resultRow.modelData.record.AQ || "—")
-                                                            .arg(resultRow.modelData.record.AP || "—")
-                                                         : qsTr("Waiting for lookup…"))
-                                                }
-                                                Caption {
-                                                    Layout.fillWidth: true
-                                                    visible: !!resultRow.modelData.record.AB && resultRow.modelData.record.AB !== resultRow.modelData.barcode
-                                                    text: qsTr("Barcode on record in Koha: %1").arg(resultRow.modelData.record.AB || "")
-                                                }
-                                            }
-                                            ComboBox {
-                                                objectName: "matchingTemplate"
-                                                Layout.preferredWidth: 250
-                                                visible: !!resultRow.modelData.record.AB
-                                                enabled: resultRow.options.length > 0
-                                                model: resultRow.options
-                                                textRole: "name"
-                                                valueRole: "id"
-                                                currentIndex: resultRow.options.findIndex(entry => entry.id === win.selected[resultRow.modelData.barcode])
-                                                displayText: currentIndex >= 0 ? currentText : count ? qsTr("Select template") : qsTr("No matching templates")
-                                                Accessible.name: qsTr("Template for %1").arg(resultRow.modelData.record.AJ || resultRow.modelData.barcode)
-                                                onActivated: win.selectTemplate(resultRow.modelData.barcode, currentValue)
-                                            }
-                                            Button {
-                                                text: qsTr("Remove")
-                                                enabled: !win.batchBusy
-                                                onClicked: win.removeResult(resultRow.modelData.barcode)
-                                            }
-                                        }
-                                    }
-                                    ScrollBar.vertical: ScrollBar {}
                                 }
                                 RowLayout {
                                     Layout.fillWidth: true
@@ -609,7 +649,7 @@ ApplicationWindow {
                                                 Layout.fillWidth: true
                                                 text: qsTr("Text exceeds the label. Shorten it or adjust the template.")
                                                 visible: !jobCard.rendered.fits
-                                                color: theme.colors.red || theme.foreground
+                                                color: win.dangerColor
                                             }
                                         }
                                         ColumnLayout {
@@ -633,7 +673,7 @@ ApplicationWindow {
                     }
                     RowLayout {
                         Layout.fillWidth: true
-                        Button { text: qsTr("Back to templates"); onClicked: win.goTo(0) }
+                        Button { text: win.autoQuery ? qsTr("Back to scan") : qsTr("Back to templates"); onClicked: win.goTo(0) }
                         Button { text: qsTr("New batch"); onClicked: newBatchDialog.open() }
                         Item { Layout.fillWidth: true }
                         Button { text: qsTr("Print batch"); onClicked: confirmation.printLabels() }
@@ -679,7 +719,7 @@ ApplicationWindow {
                                 ActionIcon {
                                     objectName: "editTemplateIcon"
                                     icon.source: "qrc:/pencil.svg"
-                                    icon.color: "#bd93f9"
+                                    icon.color: win.editColor
                                     Accessible.name: qsTr("Edit template %1").arg(templateRow.modelData.name)
                                     hint: qsTr("Edit template")
                                     onClicked: editor.edit(templateRow.modelData)
@@ -687,7 +727,7 @@ ApplicationWindow {
                                 ActionIcon {
                                     objectName: "cloneTemplateIcon"
                                     icon.source: "qrc:/copy.svg"
-                                    icon.color: "#8be9fd"
+                                    icon.color: win.copyColor
                                     Accessible.name: qsTr("Clone template %1").arg(templateRow.modelData.name)
                                     hint: qsTr("Clone template")
                                     onClicked: { cloneDialog.label = templateRow.modelData; cloneDialog.open() }
@@ -695,7 +735,7 @@ ApplicationWindow {
                                 ActionIcon {
                                     objectName: "deleteTemplateIcon"
                                     icon.source: "qrc:/trash.svg"
-                                    icon.color: "#ff5555"
+                                    icon.color: win.dangerColor
                                     Accessible.name: qsTr("Delete template %1").arg(templateRow.modelData.name)
                                     hint: qsTr("Delete template")
                                     onClicked: { deleteDialog.label = templateRow.modelData; deleteDialog.open() }
@@ -770,7 +810,7 @@ ApplicationWindow {
         switch (code) {
         case "AB": return qsTr("Barcode (AB)")
         case "AJ": return qsTr("Title (AJ)")
-        case "AQ": return qsTr("Permanent location (AQ)")
+        case "AQ": return qsTr("Home Library (AQ)")
         case "AP": return qsTr("Current location (AP)")
         case "BG": return qsTr("Owner (BG)")
         case "CR": return qsTr("Collection (CR)")
@@ -1202,7 +1242,7 @@ ApplicationWindow {
             lines: sampleLines
         })
         readonly property var rendered: backend.preview(labelDraft, backend.resolve(labelDraft, sampleRecord), true)
-        readonly property var trimModes: ["", "firstChars", "lastChars", "beforeFirst", "afterFirst", "beforeLast", "afterLast"]
+        readonly property var trimModes: ["", "firstChars", "lastChars", "beforeNth", "afterNth", "beforeLast", "afterLast"]
         readonly property var choices: ["", "CS", "AB", "AJ", "AUTHOR", "AUTHOR.last", "AUTHOR.first", "AUTHOR.initial",
             "AUTHOR.cutter", "SUBJECT", "SUBJECT.last", "SUBJECT.cutter", "TITLE.first", "SERIES", "SERIES.volume", "YEAR",
             "LOCATION", "CR", "TYPE", "COPY", "ISSUE", "AR.level", "AR.points", "BG", "CK"]
@@ -1215,8 +1255,14 @@ ApplicationWindow {
             matchCode.text = label.matchCode
             matchValue.text = label.matchValue
             builderRows.clear()
-            for (const line of label.lines)
-                builderRows.append(Object.assign({prefix: "", suffix: false, uppercase: false, trimMode: "", trimCount: 3, trimDelimiter: ""}, line))
+            for (const line of label.lines) {
+                const entry = Object.assign({prefix: "", suffix: false, uppercase: false, trimMode: "", trimCount: 3, trimOccurrence: 1, trimDelimiter: ""}, line)
+                if (entry.trimMode === "beforeFirst" || entry.trimMode === "afterFirst") {
+                    entry.trimMode = entry.trimMode === "beforeFirst" ? "beforeNth" : "afterNth"
+                    entry.trimOccurrence = 1
+                }
+                builderRows.append(entry)
+            }
             refresh()
             open()
             templateName.forceActiveFocus()
@@ -1227,7 +1273,7 @@ ApplicationWindow {
                 const line = builderRows.get(i)
                 collected.push({code: line.code, value: line.value, points: line.points, font: line.font,
                                 bold: line.bold, split: line.split, prefix: line.prefix, suffix: line.suffix, uppercase: line.uppercase,
-                                trimMode: line.trimMode, trimCount: line.trimCount, trimDelimiter: line.trimDelimiter})
+                                trimMode: line.trimMode, trimCount: line.trimCount, trimOccurrence: line.trimOccurrence, trimDelimiter: line.trimDelimiter})
             }
             sampleLines = collected
         }
@@ -1238,7 +1284,7 @@ ApplicationWindow {
             }
         }
         function addLine() {
-            builderRows.append({code: "", value: "", font: backend.newTemplate().lines[0].font, points: 10, bold: false, split: false, prefix: "", suffix: false, uppercase: false, trimMode: "", trimCount: 3, trimDelimiter: ""})
+            builderRows.append({code: "", value: "", font: backend.newTemplate().lines[0].font, points: 10, bold: false, split: false, prefix: "", suffix: false, uppercase: false, trimMode: "", trimCount: 3, trimOccurrence: 1, trimDelimiter: ""})
             refresh()
             fields.positionViewAtEnd()
         }
@@ -1300,6 +1346,7 @@ ApplicationWindow {
                                 required property bool uppercase
                                 required property string trimMode
                                 required property int trimCount
+                                required property int trimOccurrence
                                 required property string trimDelimiter
                                 readonly property bool trimByLength: trimMode === "firstChars" || trimMode === "lastChars"
                                 width: ListView.view.width - 12
@@ -1401,7 +1448,7 @@ ApplicationWindow {
                                         ComboBox {
                                             Layout.preferredWidth: 226
                                             model: [qsTr("None"), qsTr("First N characters"), qsTr("Last N characters"),
-                                                qsTr("Before first delimiter"), qsTr("After first delimiter"),
+                                                qsTr("Before Nth delimiter"), qsTr("After Nth delimiter"),
                                                 qsTr("Before last delimiter"), qsTr("After last delimiter")]
                                             currentIndex: Math.max(0, editor.trimModes.indexOf(builderLine.trimMode))
                                             Accessible.name: qsTr("Trim rule")
@@ -1415,6 +1462,15 @@ ApplicationWindow {
                                             value: builderLine.trimCount
                                             Accessible.name: qsTr("Number of characters to keep")
                                             onValueModified: editor.update(builderLine.index, "trimCount", value)
+                                        }
+                                        SpinBox {
+                                            visible: builderLine.trimMode === "beforeNth" || builderLine.trimMode === "afterNth"
+                                            from: 1
+                                            to: 1024
+                                            editable: true
+                                            value: builderLine.trimOccurrence
+                                            Accessible.name: qsTr("Delimiter occurrence")
+                                            onValueModified: editor.update(builderLine.index, "trimOccurrence", value)
                                         }
                                         TextField {
                                             visible: !!builderLine.trimMode && !builderLine.trimByLength
@@ -1534,8 +1590,8 @@ ApplicationWindow {
             Caption { Layout.fillWidth: true; text: qsTr("This will permanently delete the branch and all of its templates.") }
             Caption {
                 Layout.fillWidth: true
-                visible: deleteBranchDialog.branch.id === win.branchId && win.results.length > 0
-                text: qsTr("The current batch’s template choices and label edits will also be cleared.")
+                visible: win.results.some(row => win.branchFor(row.record)?.id === deleteBranchDialog.branch.id)
+                text: qsTr("Items from this branch will need another matching template.")
             }
         }
         onAccepted: {

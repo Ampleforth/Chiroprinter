@@ -205,9 +205,8 @@ private slots:
         QVERIFY(backend.saveSipSettings({{"host", "127.0.0.1"}, {"port", server.serverPort()},
                                          {"institution", "MAIN"}, {"username", "test-user"}, {"password", "test-password"}}));
         Backend active(dir.filePath("libraries.json"), nullptr, &credentials);
-        auto run = [&](int branch, const QString &barcode, const QByteArray &reply) {
-            const auto id = active.branches().at(branch).toMap().value("id").toString();
-            active.lookup(id, barcode);
+        auto run = [&](const QString &barcode, const QByteArray &reply) {
+            active.lookup(barcode);
             QTRY_VERIFY(active.busy());
             QTRY_VERIFY(server.hasPendingConnections());
             auto *socket = server.nextPendingConnection();
@@ -225,11 +224,11 @@ private slots:
             QTRY_VERIFY(!active.busy());
             socket->deleteLater();
         };
-        run(0, "000123", "1803010120261210    120000AB123|AJLe caf\xc3\xa9|AQMAIN|CRADULT|ZC641.5 ADA|\r");
+        run("000123", "1803010120261210    120000AB123|AJLe caf\xc3\xa9|AQMAIN|CRADULT|ZC641.5 ADA|\r");
         QCOMPARE(active.item().value("AB").toString(), QString("123"));
         QCOMPARE(active.item().value("AJ").toString(), QString::fromUtf8("Le caf\xc3\xa9"));
         QCOMPARE(active.item().value("ZC").toString(), QString("641.5 ADA"));
-        run(1, "000124", "1801010120261210    120000AB000124|AJ|\r");
+        run("000124", "1801010120261210    120000AB000124|AJ|\r");
         QVERIFY(active.item().isEmpty());
         QCOMPARE(active.status(), QString("Koha could not find this barcode."));
     }
@@ -246,7 +245,7 @@ private slots:
         QVERIFY(setup.saveApiSettings({{"url", url}, {"clientId", "demo+id"}, {"secret", "demo&secret"}}));
         Backend backend(path, nullptr, &credentials);
         const auto branchId = backend.branches().first().toMap().value("id").toString();
-        backend.lookup(branchId, "001+2");
+        backend.lookup("001+2");
         auto respond = [&](const QByteArray &start, const QByteArray &required, const QByteArray &body, const QByteArray &type,
                            const QByteArray &status = "200 OK") {
             QTRY_VERIFY(server.hasPendingConnections());
@@ -305,18 +304,26 @@ private slots:
         QCOMPARE(trimmed[0].toMap().value("text").toString(), QString("A: The"));
         QCOMPARE(trimmed[1].toMap().value("text").toString(), QString("GUIDE"));
         QCOMPARE(trimmed[2].toMap().value("text").toString(), QString("ADA"));
+        label.insert("lines", QVariantList{
+            QVariantMap{{"code", "AJ"}, {"trimMode", "beforeNth"}, {"trimDelimiter", " "}, {"trimOccurrence", 2}},
+            QVariantMap{{"code", "AJ"}, {"trimMode", "afterNth"}, {"trimDelimiter", " "}, {"trimOccurrence", 2}},
+            QVariantMap{{"code", "AJ"}, {"trimMode", "afterNth"}, {"trimDelimiter", " "}, {"trimOccurrence", 4}}});
+        const auto byOccurrence = backend.resolve(label, item);
+        QCOMPARE(byOccurrence[0].toMap().value("text").toString(), QString("The kitchen"));
+        QCOMPARE(byOccurrence[1].toMap().value("text").toString(), QString("guide"));
+        QCOMPARE(byOccurrence[2].toMap().value("text").toString(), QString("The kitchen guide"));
 
-        backend.lookup(branchId, "unknown");
+        backend.lookup("unknown");
         respond("GET /api/v1/items?external_id=unknown", "Bearer mock-token", "[]", "application/json");
         QTRY_VERIFY(!backend.busy());
         QVERIFY(backend.item().isEmpty());
         Backend denied(path, nullptr, &credentials);
-        denied.lookup(branchId, "001+2");
+        denied.lookup("001+2");
         respond("POST /api/v1/oauth/token ", "client_secret=demo%26secret",
                 "{\"error\":\"Unimplemented grant type\"}", "application/json", "400 Bad Request");
         QTRY_VERIFY(!denied.busy());
         QVERIFY(denied.status().contains("RESTOAuth2ClientCredentials"));
-        denied.lookup(branchId, "001+2");
+        denied.lookup("001+2");
         respond("POST /api/v1/oauth/token ", "client_secret=demo%26secret",
                 "{\"error\":\"private details\"}", "application/json", "403 Forbidden");
         QTRY_VERIFY(!denied.busy());
@@ -488,6 +495,7 @@ private slots:
         const auto data = pdf.readAll();
         QVERIFY(data.startsWith("%PDF-"));
         QVERIFY(data.contains("/Count 2"));
+        QVERIFY(!data.contains("/Subtype /Image"));
         const QRegularExpression pageSize(R"(/MediaBox\s*\[\s*0\s+0\s+([\d.]+)\s+([\d.]+)\s*\])");
         const auto mediaBox = pageSize.match(QString::fromLatin1(data));
         QVERIFY(mediaBox.hasMatch());
@@ -724,38 +732,9 @@ private slots:
         QTest::keyClick(window, Qt::Key_Return);
         QCOMPARE(window->property("queued").value<QJSValue>().toVariant().toList().size(), 1);
         QCOMPARE(barcode->property("text").toString(), QString());
-        QVERIFY(QMetaObject::invokeMethod(window, "loadSample"));
-        auto *selector = item(window->contentItem(), "matchingTemplate");
-        QTRY_VERIFY((selector = item(window->contentItem(), "matchingTemplate")));
-        QCOMPARE(selector->property("count").toInt(), 1);
-        QVERIFY(!window->property("canReview").toBool());
-        const auto choose = [&](const QString &value) {
-            return QMetaObject::invokeMethod(window, "selectTemplate", Q_ARG(QVariant, QVariant(value)),
-                                             Q_ARG(QVariant, QVariant(QString("sample"))));
-        };
-        QVERIFY(choose("100012345"));
-        QVERIFY(!window->property("canReview").toBool());
-        QVERIFY(choose("100012346"));
-        QTRY_VERIFY(window->property("canReview").toBool());
-        auto *reviewButton = item(window->contentItem(), "reviewBatch");
-        QVERIFY(reviewButton);
-        QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier,
-                          reviewButton->mapToScene(reviewButton->boundingRect().center()).toPoint());
-        QTRY_COMPARE(window->property("mode").toInt(), 1);
-        QQuickItem *preview = nullptr;
-        QTRY_VERIFY((preview = item(window->contentItem(), "labelPreviewImage")) && preview->isVisible() && preview->height() > 0);
-        QVERIFY(qAbs(preview->width() / preview->height() - 1.25) < 0.001);
-        auto *reviewText = item(window->contentItem(), "reviewText");
-        QTRY_VERIFY((reviewText = item(window->contentItem(), "reviewText")));
-        QCOMPARE(reviewText->property("text").toString(), QString("027.4794\nORL\n2018"));
-        reviewText->forceActiveFocus();
-        QTest::keyClick(window, Qt::Key_A, Qt::ControlModifier);
-        QTest::keyClick(window, Qt::Key_X);
-        QCOMPARE(reviewText->property("text").toString(), QString("x"));
-        const auto jobs = window->property("reviewJobs").value<QJSValue>().toVariant().toList();
-        QCOMPARE(jobs.first().toMap().value("lines").toList().first().toMap().value("text").toString(), QString("x"));
-        QCOMPARE(jobs.last().toMap().value("lines").toList().first().toMap().value("text").toString(),
-                 QString("028\nMAN\n1996"));
+        QCOMPARE(window->color(), QColor("#282a36"));
+        auto *branchSelect = item(window->contentItem(), "branchSelect");
+        QVERIFY(branchSelect && !branchSelect->isVisible());
 
         auto *help = window->findChild<QObject *>("help");
         QTest::keyClick(window, Qt::Key_F1);
@@ -764,9 +743,10 @@ private slots:
         QTest::keyClick(window, Qt::Key_Escape);
         QTRY_VERIFY(!help->property("visible").toBool());
 
-        QVERIFY(backend.saveBranch({{"name", "Test branch"}}));
+        QVERIFY(backend.saveBranch({{"name", "MAIN"}}));
         QVERIFY(window->setProperty("branchId", backend.branches().first().toMap().value("id")));
         QVERIFY(window->setProperty("mode", 2));
+        QVERIFY(branchSelect->isVisible());
         auto press = [&](const QString &name) {
             QQuickItem *button = nullptr;
             QTRY_VERIFY((button = item(window->contentItem(), name)) && button->isVisible());
@@ -854,6 +834,13 @@ private slots:
             QTRY_VERIFY(!dialog->property("visible").toBool());
         }
         QCOMPARE(backend.branches().first().toMap().value("templates").toList(), saved);
+        const auto mainTemplate = saved.first().toMap().value("id");
+        QVERIFY(backend.saveBranch({{"name", "EAST"}}));
+        const auto eastBranch = backend.branches().last().toMap().value("id").toString();
+        auto eastLabel = backend.newTemplate();
+        eastLabel.insert("name", "East spine label");
+        QVERIFY(backend.saveTemplate(eastBranch, eastLabel));
+        const auto eastTemplate = backend.branches().last().toMap().value("templates").toList().first().toMap().value("id");
         QTcpServer koha;
         QVERIFY(koha.listen(QHostAddress::LocalHost));
         QVERIFY(backend.saveSipSettings({{"host", "127.0.0.1"}, {"port", koha.serverPort()},
@@ -866,21 +853,70 @@ private slots:
         QCOMPARE(window->property("queued").value<QJSValue>().toVariant().toList().size(), 10);
         press("submitBatch");
         QTRY_VERIFY(window->property("batchBusy").toBool());
-        for (int i = 0; i < 10; ++i) {
+        auto respondToLookup = [&](int barcodeNumber, const QByteArray &home) {
             QTRY_VERIFY_WITH_TIMEOUT(koha.hasPendingConnections(), 3000);
             auto *socket = koha.nextPendingConnection();
             QTRY_VERIFY(socket->bytesAvailable() >= 33);
             socket->readAll();
             socket->write("941\r");
             QTRY_VERIFY(socket->bytesAvailable() >= 32);
-            const auto id = QByteArray::number(1000 + i);
+            const auto id = QByteArray::number(barcodeNumber);
             QVERIFY(socket->readAll().contains("|AB" + id + "|"));
-            socket->write("1803010120261210    120000AB" + id + "|AJBook " + id + "|AQMAIN|CS641.5 ADA|\r");
-        }
+            socket->write("1803010120261210    120000AB" + id + "|AJBook " + id + "|AQ" + home + "|APOTHER|CS641.5 ADA|\r");
+        };
+        for (int i = 0; i < 10; ++i)
+            respondToLookup(1000 + i, i % 2 == 0 ? "MAIN" : "east");
         QTRY_VERIFY(!window->property("batchBusy").toBool());
         const auto results = window->property("results").value<QJSValue>().toVariant().toList();
         QCOMPARE(results.size(), 10);
         QCOMPARE(results.last().toMap().value("record").toMap().value("AJ").toString(), QString("Book 1009"));
+
+        QCOMPARE(window->property("stage").toInt(), 1);
+        QVERIFY(!window->property("canReview").toBool());
+        const auto choose = [&](int barcodeNumber, const QVariant &label) {
+            const QVariant barcodeValue = QString::number(barcodeNumber);
+            return QMetaObject::invokeMethod(window, "selectTemplate", Q_ARG(QVariant, barcodeValue), Q_ARG(QVariant, label));
+        };
+        // Choosing the current administrator branch's template for an East item cannot unblock review.
+        for (int i = 0; i < 10; ++i)
+            QVERIFY(choose(1000 + i, i % 2 == 0 ? mainTemplate : eastTemplate));
+        QVERIFY(choose(1001, mainTemplate));
+        QVERIFY(!window->property("canReview").toBool());
+        QVERIFY(choose(1001, eastTemplate));
+        QTRY_VERIFY(window->property("canReview").toBool());
+        press("reviewBatch");
+        QTRY_COMPARE(window->property("mode").toInt(), 1);
+        QQuickItem *preview = nullptr;
+        QTRY_VERIFY((preview = item(window->contentItem(), "labelPreviewImage")) && preview->isVisible() && preview->height() > 0);
+        QVERIFY(qAbs(preview->width() / preview->height() - 1.25) < 0.001);
+        auto *reviewText = item(window->contentItem(), "reviewText");
+        QVERIFY(reviewText);
+        QCOMPARE(reviewText->property("text").toString(), QString("641.5\nADA"));
+        reviewText->forceActiveFocus();
+        QTest::keyClick(window, Qt::Key_A, Qt::ControlModifier);
+        QTest::keyClick(window, Qt::Key_X);
+        const auto jobs = window->property("reviewJobs").value<QJSValue>().toVariant().toList();
+        QCOMPARE(jobs.first().toMap().value("lines").toList().first().toMap().value("text").toString(), QString("x"));
+        QCOMPARE(jobs.last().toMap().value("lines").toList().first().toMap().value("text").toString(), QString("641.5\nADA"));
+
+        QVERIFY(QMetaObject::invokeMethod(window, "resetBatch"));
+        press("autoQuery");
+        QTRY_VERIFY(window->property("autoQuery").toBool());
+        for (int i = 0; i < 2; ++i) {
+            QVERIFY(barcode->setProperty("text", QString::number(2000 + i)));
+            QTest::keyClick(window, Qt::Key_Return);
+        }
+        QVERIFY(window->property("batchBusy").toBool());
+        respondToLookup(2000, "MAIN");
+        respondToLookup(2001, "EAST");
+        QTRY_VERIFY(!window->property("batchBusy").toBool());
+        QCOMPARE(window->property("stage").toInt(), 0);
+        QVERIFY(choose(2000, mainTemplate));
+        QVERIFY(choose(2001, eastTemplate));
+        QTRY_VERIFY(window->property("canReview").toBool());
+        press("reviewAutoBatch");
+        QTRY_COMPARE(window->property("mode").toInt(), 1);
+
 
         QVERIFY(window->setProperty("mode", 3));
         press("removeBranch");
@@ -889,14 +925,15 @@ private slots:
         QTRY_VERIFY(deleteDialog->property("opened").toBool());
         QTest::keyClick(window, Qt::Key_Escape);
         QTRY_VERIFY(!deleteDialog->property("visible").toBool());
-        QCOMPARE(backend.branches().size(), 1);
+        QCOMPARE(backend.branches().size(), 2);
         press("removeBranch");
         QTRY_VERIFY(deleteDialog->property("opened").toBool());
         QVERIFY(QMetaObject::invokeMethod(deleteDialog, "accept"));
-        QVERIFY(backend.branches().isEmpty());
-        QVERIFY(window->property("branchId").toString().isEmpty());
-        QCOMPARE(window->property("queued").value<QJSValue>().toVariant().toList().size(), 10);
-        QVERIFY(window->property("results").value<QJSValue>().toVariant().toList().isEmpty());
+        QCOMPARE(backend.branches().size(), 1);
+        QCOMPARE(window->property("branchId").toString(), eastBranch);
+        QCOMPARE(window->property("queued").value<QJSValue>().toVariant().toList().size(), 2);
+        QCOMPARE(window->property("results").value<QJSValue>().toVariant().toList().size(), 2);
+        QVERIFY(!window->property("canReview").toBool());
 
         QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join('\n')));
         QCoreApplication::removeTranslator(&translator);

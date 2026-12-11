@@ -17,7 +17,7 @@
 int main(int argc, char *argv[]) {
     QApplication app(argc, argv);
     app.setApplicationName("Chiroprinter");
-    app.setApplicationVersion("0.1.0-beta.1");
+    app.setApplicationVersion("0.1.0-beta.2");
 
     // Matches the window to chiroprinter.desktop, so the compositor (Wayland app_id)
     // and the launcher pick up the installed icon. The compiled-in copy covers
