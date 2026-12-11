@@ -26,6 +26,7 @@
 
 #include "backend.h"
 #include "credentials.h"
+#include "printbitmap.h"
 #include "releaseupdates.h"
 #include "theme.h"
 #include "translator.h"
@@ -684,6 +685,23 @@ private slots:
         Backend emptyList(dir.filePath("destination.json"));
         QVERIFY(emptyList.skippedTitleWords().isEmpty());
         QCOMPARE(renderWord(emptyList, "The River"), QString("The"));
+    }
+
+    void printBitmapKeepsBlankMargins() {
+        QImage source(32, 24, QImage::Format_RGB32);
+        source.fill(Qt::white);
+        QPainter painter(&source);
+        painter.fillRect(QRect(4, 6, 8, 8), QColor(100, 100, 100));
+        painter.fillRect(QRect(0, 0, 2, 2), QColor(230, 230, 230));
+        painter.end();
+
+        const auto bitmap = labelPrintBitmap(source, QSize(16, 12));
+        QCOMPARE(bitmap.size(), QSize(16, 12));
+        QCOMPARE(bitmap.format(), QImage::Format_RGB32);
+        const QRect ink(2, 3, 4, 4);
+        for (int y = 0; y < bitmap.height(); ++y)
+            for (int x = 0; x < bitmap.width(); ++x)
+                QCOMPARE(bitmap.pixel(x, y), ink.contains(x, y) ? qRgb(0, 0, 0) : qRgb(255, 255, 255));
     }
 
     void resolvesAndPrintsReviewedLabel() {
