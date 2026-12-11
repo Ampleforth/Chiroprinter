@@ -1108,7 +1108,7 @@ ApplicationWindow {
                 Layout.preferredWidth: 158
                 Layout.preferredHeight: contentHeight
                 Layout.alignment: Qt.AlignTop
-                model: [qsTr("Koha API"), qsTr("Print settings"), qsTr("Share configuration"), qsTr("About"), qsTr("Appearance")]
+                model: [qsTr("Koha API"), qsTr("Print settings"), qsTr("Share configuration"), qsTr("Appearance"), qsTr("About")]
                 delegate: NavigationButton {
                     required property int index
                     required property string modelData
@@ -1268,23 +1268,69 @@ ApplicationWindow {
                     }
                 }
                 ColumnLayout {
+                    Layout.fillWidth: true
+                    RowLayout {
+                        Layout.fillWidth: true
+                        Label { text: qsTr("Theme") }
+                        ComboBox {
+                            id: themePicker
+                            objectName: "appearanceTheme"
+                            Layout.fillWidth: true
+                            model: backend.themes
+                            textRole: "name"
+                            valueRole: "id"
+                            currentIndex: backend.themes.findIndex(entry => entry.id === backend.themeId)
+                            Accessible.name: qsTr("Theme")
+                            onActivated: if (!backend.saveTheme(currentValue))
+                                currentIndex = indexOfValue(backend.themeId)
+                        }
+                    }
+                    Row {
+                        spacing: 7
+                        Repeater {
+                            model: [win.backgroundColor, win.surfaceColor, win.tableHeaderColor, win.selectionColor,
+                                    win.editColor, win.copyColor, win.dangerColor]
+                            delegate: Rectangle {
+                                required property color modelData
+                                width: 23
+                                height: 23
+                                radius: 3
+                                color: modelData
+                                border.color: win.gridColor
+                            }
+                        }
+                    }
+                    Caption { Layout.fillWidth: true; text: settingsEditor.resultStatus; visible: text.length > 0 }
+                    Item { Layout.fillHeight: true }
+                    Button {
+                        Layout.alignment: Qt.AlignRight
+                        text: qsTr("Close")
+                        onClicked: settingsEditor.close()
+                    }
+                }
+                ColumnLayout {
                     id: licensePage
                     readonly property var licenseLines: backend.licenseText.trim().split("\n")
                     Layout.fillWidth: true
-                    Button {
-                        id: projectLink
-                        readonly property url repository: "https://www.github.com/Ampleforth/Chiroprinter"
-                        text: "www.github.com/Ampleforth/Chiroprinter"
-                        Accessible.name: qsTr("Open Chiroprinter on GitHub")
-                        flat: true
+                    RowLayout {
                         Layout.alignment: Qt.AlignHCenter
-                        onClicked: Qt.openUrlExternally(repository)
-                        contentItem: Label {
-                            text: projectLink.text
-                            color: win.selectionColor
-                            font.underline: true
-                            horizontalAlignment: Text.AlignHCenter
-                            verticalAlignment: Text.AlignVCenter
+                        Layout.topMargin: 8
+                        spacing: 4
+                        Label { text: qsTr("More Info:") }
+                        Button {
+                            id: projectLink
+                            readonly property url repository: "https://www.github.com/Ampleforth/Chiroprinter"
+                            text: "www.github.com/Ampleforth/Chiroprinter"
+                            Accessible.name: qsTr("Open Chiroprinter on GitHub")
+                            flat: true
+                            onClicked: Qt.openUrlExternally(repository)
+                            contentItem: Label {
+                                text: projectLink.text
+                                color: win.selectionColor
+                                font.underline: true
+                                horizontalAlignment: Text.AlignHCenter
+                                verticalAlignment: Text.AlignVCenter
+                            }
                         }
                     }
                     Label {
@@ -1325,47 +1371,6 @@ ApplicationWindow {
                             Accessible.name: qsTr("GPLv3 license text")
                         }
                     }
-                    Button {
-                        Layout.alignment: Qt.AlignRight
-                        text: qsTr("Close")
-                        onClicked: settingsEditor.close()
-                    }
-                }
-                ColumnLayout {
-                    Layout.fillWidth: true
-                    RowLayout {
-                        Layout.fillWidth: true
-                        Label { text: qsTr("Theme") }
-                        ComboBox {
-                            id: themePicker
-                            objectName: "appearanceTheme"
-                            Layout.fillWidth: true
-                            model: backend.themes
-                            textRole: "name"
-                            valueRole: "id"
-                            currentIndex: backend.themes.findIndex(entry => entry.id === backend.themeId)
-                            Accessible.name: qsTr("Theme")
-                            onActivated: if (!backend.saveTheme(currentValue))
-                                currentIndex = indexOfValue(backend.themeId)
-                        }
-                    }
-                    Row {
-                        spacing: 7
-                        Repeater {
-                            model: [win.backgroundColor, win.surfaceColor, win.tableHeaderColor, win.selectionColor,
-                                    win.editColor, win.copyColor, win.dangerColor]
-                            delegate: Rectangle {
-                                required property color modelData
-                                width: 23
-                                height: 23
-                                radius: 3
-                                color: modelData
-                                border.color: win.gridColor
-                            }
-                        }
-                    }
-                    Caption { Layout.fillWidth: true; text: settingsEditor.resultStatus; visible: text.length > 0 }
-                    Item { Layout.fillHeight: true }
                     Button {
                         Layout.alignment: Qt.AlignRight
                         text: qsTr("Close")

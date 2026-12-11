@@ -801,7 +801,7 @@ private slots:
         auto *settingsTabs = item(window->contentItem(), "settingsTabs");
         QVERIFY(settingsTabs);
         QCOMPARE(settingsTabs->property("count").toInt(), 5);
-        QVERIFY(settingsTabs->setProperty("currentIndex", 4));
+        QVERIFY(settingsTabs->setProperty("currentIndex", 3));
         auto *appearanceTheme = item(window->contentItem(), "appearanceTheme");
         QVERIFY(appearanceTheme);
         QCOMPARE(appearanceTheme->property("count").toInt(), 7);
@@ -811,7 +811,7 @@ private slots:
         QCOMPARE(backend.themeId(), QString("catppuccin-latte"));
         QVERIFY(backend.saveTheme("dracula"));
         QTRY_COMPARE(window->color(), QColor("#282a36"));
-        QVERIFY(settingsTabs->setProperty("currentIndex", 3));
+        QVERIFY(settingsTabs->setProperty("currentIndex", 4));
         auto *licenseText = item(window->contentItem(), "gplLicenseText");
         QVERIFY(licenseText);
         QVERIFY(licenseText->property("text").toString().contains("Preamble"));
