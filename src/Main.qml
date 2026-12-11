@@ -862,7 +862,8 @@ ApplicationWindow {
                                             }
                                         }
                                         ColumnLayout {
-                                            Layout.preferredWidth: 225
+                                            Layout.fillWidth: false
+                                            Layout.preferredWidth: 280
                                             Layout.alignment: Qt.AlignTop
                                             Caption {
                                                 text: win.dimensionsText(jobCard.modelData.label.width, jobCard.modelData.label.height)
