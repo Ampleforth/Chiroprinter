@@ -1163,9 +1163,9 @@ bool Backend::printBatch(const QVariantList &jobs) {
         report(tr("Choose a printer in Print settings."));
         return false;
     }
-    const double topInsetMm = labelFeedOffsetMm + (usePrinterMargins ? 0 : labelTopInsetMm);
     const auto printerName = showDialog ? preferred : driver.printerName();
-    const auto result = WindowsPrint::printLabels(printerName, tr("Spine labels"), stock, topInsetMm, pages, showDialog);
+    const auto result = WindowsPrint::printLabels(printerName, tr("Spine labels"), stock,
+                                                  usePrinterMargins ? 0 : labelTopInsetMm, pages, showDialog);
     switch (result.status) {
     case WindowsPrint::Status::Cancelled:
         return false;

@@ -558,6 +558,7 @@ private slots:
         Backend backend(path);
         QCOMPARE(backend.newTemplate().value("width").toDouble(), 31.75);
         QCOMPARE(backend.newTemplate().value("height").toDouble(), 25.4);
+        QVERIFY(backend.printSettings().value("usePrinterMargins").toBool());
         QVERIFY(!backend.printSettings().value("showWindowsPrintDialog").toBool());
         QVERIFY(!backend.savePrintSettings(0, 1, {}));
         QVERIFY(backend.savePrintSettings(2, 1.5, {}, "mm"));
@@ -575,7 +576,14 @@ private slots:
         QVERIFY(themed.savePrintSettings(2, 1.5, {}, "mm", true, true));
         QVERIFY(themed.savePrintSettings(2, 1.5, {}, "in", false));
         Backend withDialog(path);
+        QVERIFY(!withDialog.printSettings().value("usePrinterMargins").toBool());
         QVERIFY(withDialog.printSettings().value("showWindowsPrintDialog").toBool());
+
+        const auto legacyPath = dir.filePath("legacy.json");
+        QVERIFY(write(legacyPath, R"({"printing":{"widthInches":1.25,"heightInches":1}})"));
+        Backend legacy(legacyPath);
+        QVERIFY(legacy.printSettings().value("usePrinterMargins").toBool());
+        QVERIFY(!legacy.printSettings().value("showWindowsPrintDialog").toBool());
     }
 
     void clonesAndFiltersTemplates() {
@@ -697,7 +705,7 @@ private slots:
 #ifdef Q_OS_WIN
     void directWindowsPrintRequiresAvailablePrinter() {
         const QList<QList<QRectF>> pages{{QRectF(4, 4, 5, 2)}};
-        const auto result = WindowsPrint::printLabels({}, "Test labels", QSizeF(31.75, 25.4), 2.38125, pages, false);
+        const auto result = WindowsPrint::printLabels({}, "Test labels", QSizeF(31.75, 25.4), 0, pages, false);
         QVERIFY(result.status == WindowsPrint::Status::StartError);
     }
 
@@ -705,35 +713,26 @@ private slots:
         const auto device = CreateCompatibleDC(nullptr);
         QVERIFY(device);
         const auto deleteDevice = qScopeGuard([&] { DeleteDC(device); });
-        constexpr int dpi = 203;
-        constexpr int hardwareTopDots = 12;
-        constexpr int printableHeight = dpi - hardwareTopDots;
-        const auto bitmap = CreateBitmap(128, printableHeight, 1, 1, nullptr);
+        const auto bitmap = CreateBitmap(128, 128, 1, 1, nullptr);
         QVERIFY(bitmap);
         const auto deleteBitmap = qScopeGuard([&] { DeleteObject(bitmap); });
         const auto previous = SelectObject(device, bitmap);
         QVERIFY(previous);
         const auto deselectBitmap = qScopeGuard([&] { SelectObject(device, previous); });
-        QVERIFY(PatBlt(device, 0, 0, 128, printableHeight, WHITENESS));
+        QVERIFY(PatBlt(device, 0, 0, 128, 128, WHITENESS));
 
-        const double dotsPerMm = dpi / 25.4;
+        const double dotsPerMm = 203.0 / 25.4;
         const double left = 25.4 / 8;
         const double top = 25.4 * 3 / 32;
-        QList<QRectF> marks;
-        for (int line = 0; line < 5; ++line)
-            marks.append(QRectF(left, top + line * 5, 5, 2.5));
-        QVERIFY(qRound(marks.last().bottom() * dotsPerMm) > printableHeight);
-        QVERIFY(WindowsPrint::drawLabelMarks(device, marks, {dotsPerMm, dotsPerMm}, top, hardwareTopDots));
-        const int x = qRound(dpi / 8.0);
-        for (const auto &mark : marks) {
-            const int firstRow = qRound(mark.top() * dotsPerMm) - hardwareTopDots;
-            const int lastRow = qRound(mark.bottom() * dotsPerMm) - hardwareTopDots - 1;
-            QVERIFY(firstRow >= 0 && lastRow < printableHeight);
-            QCOMPARE(GetPixel(device, x - 1, firstRow), RGB(255, 255, 255));
-            QCOMPARE(GetPixel(device, x, firstRow - 1), RGB(255, 255, 255));
-            QCOMPARE(GetPixel(device, x, firstRow), RGB(0, 0, 0));
-            QCOMPARE(GetPixel(device, x, lastRow), RGB(0, 0, 0));
-        }
+        const QList<QRectF> marks{{left, top, 5, 2}, {left, top + 5, 5, 2}};
+        QVERIFY(WindowsPrint::drawLabelMarks(device, marks, {dotsPerMm, dotsPerMm}, {}));
+        const int x = qRound(203.0 / 8);
+        const int y = qRound(203.0 * 3 / 32);
+        QCOMPARE(GetPixel(device, x - 1, y), RGB(255, 255, 255));
+        QCOMPARE(GetPixel(device, x, y - 1), RGB(255, 255, 255));
+        QCOMPARE(GetPixel(device, x, y), RGB(0, 0, 0));
+        QCOMPARE(GetPixel(device, x - 1, y + 40), RGB(255, 255, 255));
+        QCOMPARE(GetPixel(device, x, y + 40), RGB(0, 0, 0));
     }
 #endif
 
