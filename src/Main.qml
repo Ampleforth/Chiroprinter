@@ -288,6 +288,7 @@ ApplicationWindow {
 
     component NavigationButton: Button {
         id: tab
+        property bool outlineOnly: false
         implicitHeight: 34
         leftPadding: 15
         rightPadding: 15
@@ -300,8 +301,10 @@ ApplicationWindow {
         }
         background: Rectangle {
             radius: 3
-            color: tab.checked ? win.activeColor : tab.hovered ? win.alternateColor : "transparent"
-            border.color: tab.activeFocus ? win.selectionColor : tab.checked ? win.gridColor : "transparent"
+            color: tab.outlineOnly && tab.checked ? "transparent"
+                   : tab.checked ? win.activeColor : tab.hovered ? win.alternateColor : "transparent"
+            border.color: tab.activeFocus || (tab.outlineOnly && tab.checked) ? win.selectionColor
+                          : tab.checked ? win.gridColor : "transparent"
         }
     }
 
@@ -517,9 +520,9 @@ ApplicationWindow {
                 }
                 Label { text: qsTr("Chiroprinter"); font.pixelSize: 24; font.bold: true }
                 Item { Layout.fillWidth: true }
-                NavigationButton { text: qsTr("Scan"); checked: win.mode < 2; onClicked: win.goTo(win.mode === 1 ? 1 : 0) }
-                NavigationButton { text: qsTr("Templates"); checked: win.mode === 2; onClicked: win.goTo(2) }
-                NavigationButton { text: qsTr("Branches"); checked: win.mode === 3; onClicked: win.goTo(3) }
+                NavigationButton { outlineOnly: true; text: qsTr("Scan"); checked: win.mode < 2; onClicked: win.goTo(win.mode === 1 ? 1 : 0) }
+                NavigationButton { outlineOnly: true; text: qsTr("Templates"); checked: win.mode === 2; onClicked: win.goTo(2) }
+                NavigationButton { outlineOnly: true; text: qsTr("Branches"); checked: win.mode === 3; onClicked: win.goTo(3) }
                 ActionIcon {
                     objectName: "openSettings"
                     icon.source: "qrc:/gear.svg"
@@ -1449,6 +1452,38 @@ ApplicationWindow {
         }
     }
 
+    component FieldOutline: Rectangle {
+        property bool focused: false
+        anchors.fill: parent
+        radius: 2
+        color: "transparent"
+        border.width: focused ? 2 : 1
+        border.color: focused ? win.selectionColor : Qt.tint(win.gridColor, Qt.alpha(win.foregroundColor, 0.58))
+    }
+
+    component TemplateTextField: TextField {
+        id: field
+        FieldOutline { focused: field.activeFocus }
+    }
+
+    component TemplateComboBox: ComboBox {
+        id: field
+        FieldOutline { focused: field.activeFocus }
+    }
+
+    component TemplateSpinBox: SpinBox {
+        id: field
+        FieldOutline { focused: field.activeFocus }
+    }
+
+    component TemplateCheckBox: CheckBox {
+        id: field
+        FieldOutline {
+            parent: field.indicator
+            focused: field.activeFocus
+        }
+    }
+
     EditorDialog {
         id: editor
         objectName: "templateEditor"
@@ -1523,19 +1558,19 @@ ApplicationWindow {
             RowLayout {
                 Layout.fillWidth: true
                 Label { text: qsTr("Template name") }
-                TextField { id: templateName; objectName: "templateName"; Layout.fillWidth: true; Accessible.name: qsTr("Template name") }
+                TemplateTextField { id: templateName; objectName: "templateName"; Layout.fillWidth: true; Accessible.name: qsTr("Template name") }
                 Label { text: (win.inches ? qsTr("Width (in)") : qsTr("Width (mm)")) }
-                TextField { id: labelWidth; Layout.preferredWidth: 92; Accessible.name: (win.inches ? qsTr("Width (in)") : qsTr("Width (mm)")); inputMethodHints: Qt.ImhFormattedNumbersOnly }
+                TemplateTextField { id: labelWidth; Layout.preferredWidth: 92; Accessible.name: (win.inches ? qsTr("Width (in)") : qsTr("Width (mm)")); inputMethodHints: Qt.ImhFormattedNumbersOnly }
                 Label { text: (win.inches ? qsTr("Height (in)") : qsTr("Height (mm)")) }
-                TextField { id: labelHeight; Layout.preferredWidth: 92; Accessible.name: (win.inches ? qsTr("Height (in)") : qsTr("Height (mm)")); inputMethodHints: Qt.ImhFormattedNumbersOnly }
-                CheckBox { id: centered; text: qsTr("Center text") }
+                TemplateTextField { id: labelHeight; Layout.preferredWidth: 92; Accessible.name: (win.inches ? qsTr("Height (in)") : qsTr("Height (mm)")); inputMethodHints: Qt.ImhFormattedNumbersOnly }
+                TemplateCheckBox { id: centered; text: qsTr("Center text") }
             }
             RowLayout {
                 Layout.fillWidth: true
                 Label { text: qsTr("Match only when Koha field") }
-                TextField { id: matchCode; Layout.preferredWidth: 128; maximumLength: 48; placeholderText: "LOCATION"; Accessible.name: qsTr("Match Koha field") }
+                TemplateTextField { id: matchCode; Layout.preferredWidth: 128; maximumLength: 48; placeholderText: "LOCATION"; Accessible.name: qsTr("Match Koha field") }
                 Label { text: qsTr("equals") }
-                TextField { id: matchValue; Layout.preferredWidth: 145; placeholderText: "MAIN"; Accessible.name: qsTr("Match value") }
+                TemplateTextField { id: matchValue; Layout.preferredWidth: 145; placeholderText: "MAIN"; Accessible.name: qsTr("Match value") }
                 Caption { Layout.fillWidth: true; text: qsTr("Leave both blank to offer this template for every item in the selected branch.") }
             }
             RowLayout {
@@ -1593,13 +1628,13 @@ ApplicationWindow {
                                     anchors.margins: 8
                                     spacing: 2
                                     RowLayout {
-                                        ComboBox {
+                                        TemplateComboBox {
                                             Layout.preferredWidth: 192
                                             model: editor.choices.map(code => code ? win.fieldName(code) : qsTr("Fixed text")).concat([qsTr("Custom Koha field")])
                                             currentIndex: editor.choices.includes(builderLine.code) ? editor.choices.indexOf(builderLine.code) : editor.choices.length
                                             onActivated: editor.update(builderLine.index, "code", currentIndex === editor.choices.length ? "ZZ" : editor.choices[currentIndex])
                                         }
-                                        TextField {
+                                        TemplateTextField {
                                             Layout.fillWidth: true
                                             visible: !editor.choices.includes(builderLine.code)
                                             text: builderLine.code
@@ -1607,7 +1642,7 @@ ApplicationWindow {
                                             Accessible.name: qsTr("Custom Koha field")
                                             onEditingFinished: if (text.trim().length) editor.update(builderLine.index, "code", win.fieldKey(text))
                                         }
-                                        TextField {
+                                        TemplateTextField {
                                             Layout.fillWidth: true
                                             visible: !builderLine.code
                                             objectName: visible ? "fixedText" : ""
@@ -1615,7 +1650,7 @@ ApplicationWindow {
                                             placeholderText: qsTr("Text to print")
                                             onTextEdited: editor.update(builderLine.index, "value", text)
                                         }
-                                        CheckBox {
+                                        TemplateCheckBox {
                                             visible: !!builderLine.code
                                             text: qsTr("Split words")
                                             checked: builderLine.split
@@ -1624,7 +1659,7 @@ ApplicationWindow {
                                         Item { Layout.fillWidth: true; visible: !!builderLine.code && editor.choices.includes(builderLine.code) }
                                     }
                                     RowLayout {
-                                        ComboBox {
+                                        TemplateComboBox {
                                             Layout.fillWidth: true
                                             model: backend.fonts
                                             currentIndex: backend.fonts.indexOf(builderLine.font)
@@ -1633,7 +1668,7 @@ ApplicationWindow {
                                             onActivated: editor.update(builderLine.index, "font", currentText)
                                         }
                                         Label { text: qsTr("pt") }
-                                        SpinBox {
+                                        TemplateSpinBox {
                                             from: 4
                                             to: 96
                                             editable: true
@@ -1641,14 +1676,14 @@ ApplicationWindow {
                                             Accessible.name: qsTr("Font size in points")
                                             onValueModified: editor.update(builderLine.index, "points", value)
                                         }
-                                        CheckBox {
+                                        TemplateCheckBox {
                                             text: qsTr("Bold")
                                             checked: builderLine.bold
                                             onToggled: editor.update(builderLine.index, "bold", checked)
                                         }
                                     }
                                     RowLayout {
-                                        ComboBox {
+                                        TemplateComboBox {
                                             visible: !!builderLine.code
                                             Layout.preferredWidth: 118
                                             model: [qsTr("Prefix"), qsTr("Suffix")]
@@ -1656,7 +1691,7 @@ ApplicationWindow {
                                             Accessible.name: qsTr("Optional text placement")
                                             onActivated: editor.update(builderLine.index, "suffix", currentIndex === 1)
                                         }
-                                        TextField {
+                                        TemplateTextField {
                                             Layout.fillWidth: true
                                             visible: !!builderLine.code
                                             placeholderText: builderLine.suffix ? qsTr("Optional suffix") : qsTr("Optional prefix")
@@ -1665,7 +1700,7 @@ ApplicationWindow {
                                             text: builderLine.prefix
                                             onTextEdited: editor.update(builderLine.index, "prefix", text)
                                         }
-                                        CheckBox {
+                                        TemplateCheckBox {
                                             text: qsTr("Uppercase")
                                             checked: builderLine.uppercase
                                             onToggled: editor.update(builderLine.index, "uppercase", checked)
@@ -1674,7 +1709,7 @@ ApplicationWindow {
                                     RowLayout {
                                         visible: !!builderLine.code
                                         Label { text: qsTr("Trim") }
-                                        ComboBox {
+                                        TemplateComboBox {
                                             Layout.preferredWidth: 226
                                             model: [qsTr("None"), qsTr("First N characters"), qsTr("Last N characters"),
                                                 qsTr("Before Nth delimiter"), qsTr("After Nth delimiter"),
@@ -1683,7 +1718,7 @@ ApplicationWindow {
                                             Accessible.name: qsTr("Trim rule")
                                             onActivated: editor.update(builderLine.index, "trimMode", editor.trimModes[currentIndex])
                                         }
-                                        SpinBox {
+                                        TemplateSpinBox {
                                             visible: builderLine.trimByLength
                                             from: 1
                                             to: 1024
@@ -1692,7 +1727,7 @@ ApplicationWindow {
                                             Accessible.name: qsTr("Number of characters to keep")
                                             onValueModified: editor.update(builderLine.index, "trimCount", value)
                                         }
-                                        SpinBox {
+                                        TemplateSpinBox {
                                             visible: builderLine.trimMode === "beforeNth" || builderLine.trimMode === "afterNth"
                                             from: 1
                                             to: 1024
@@ -1701,7 +1736,7 @@ ApplicationWindow {
                                             Accessible.name: qsTr("Delimiter occurrence")
                                             onValueModified: editor.update(builderLine.index, "trimOccurrence", value)
                                         }
-                                        TextField {
+                                        TemplateTextField {
                                             visible: !!builderLine.trimMode && !builderLine.trimByLength
                                             Layout.fillWidth: true
                                             placeholderText: qsTr("Delimiter")
