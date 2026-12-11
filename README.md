@@ -4,9 +4,9 @@ Chiroprinter helps library catalogers print book spine labels from Koha. Scan a 
 
 Open the question-mark button next to Settings, or press F1, for the in-app setup and printing walkthrough.
 
-The screenshots show sample catalog records in the default Dracula theme. The scan queue uses fictional titles.
+The screenshots use sample catalog records for George Orwell’s *1984*, Ray Bradbury’s *Fahrenheit 451*, and Lois Lowry’s *The Giver* in the default Dracula theme.
 
-![Scan queue with two fictional books and branch-specific template dropdowns](docs/screenshots/scan-and-templates.png)
+![Scan queue with 1984, Fahrenheit 451, and The Giver and their branch-specific template dropdowns](docs/screenshots/scan-and-templates.png)
 
 ## Run on Omarchy
 
@@ -38,7 +38,7 @@ In **Templates**, choose a branch and add a label. The grid shows each template,
 - Optionally filter a template by a field and value, such as **LOCATION** equals a shelving location code. Blank rules offer the template for every item in the branch. The pencil edits a template, the copy icon clones it to another branch, and the trash icon deletes it after confirmation.
 - Arial Rounded MT Bold, Calibri, and Tahoma are listed in the font picker. Use Arial Rounded MT Bold at 11 pt with the extra Bold option off when the specification calls for Regular. Install licensed copies on the printing workstation for exact output. A preview message identifies fonts the workstation substitutes.
 
-![Template builder with call-number and fixed-text fields color-matched to the preview](docs/screenshots/template-builder.png)
+![Template builder with call-number and title fields color-matched to the preview for 1984](docs/screenshots/template-builder.png)
 
 ## Set label stock and printer
 
@@ -59,7 +59,7 @@ Open the **Settings** gear, select **Share configuration**, and choose **Export�
 3. Select **Review labels**. Check each preview and make any final edits. These edits apply to this batch. If Koha omits a field, you can fill it in during review.
 4. Select **Print batch** to send all reviewed labels in scan order as one print job. Use **New batch** to clear the queue and start again.
 
-![Batch review with editable spine labels for 1984 and Fahrenheit 451](docs/screenshots/review-labels.png)
+![Batch review with editable spine labels for 1984, Fahrenheit 451, and The Giver](docs/screenshots/review-labels.png)
 
 Chiroprinter prints one label per page at actual size, at the top-left of the printer’s available area, with a 1/8-inch design inset on each side. On Windows, use the printer driver’s label stock settings in the print dialog. The batch uses one stock size. If labels in the batch have different dimensions, choose stock big enough for the largest width and height. Test the first job on the target stock before production use.
 
