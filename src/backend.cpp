@@ -22,6 +22,7 @@
 #include <QSaveFile>
 #include <QStandardPaths>
 #include <QTextBoundaryFinder>
+#include <QTextCharFormat>
 #include <QTextLayout>
 #include <QTransform>
 #include <QUuid>
@@ -170,25 +171,15 @@ RenderedLabel render(const QVariantMap &label, const QVariantList &lines, bool c
         bottom = y + height;
         y = bottom - qMin(lineTighteningPixels, height * 0.06);
     };
-    painter.setClipRect(QRect(side, top, width, image.height() - top));
-    for (qsizetype index = 0; index < lines.size(); ++index) {
-        const auto line = lines.at(index).toMap();
-        if (colorFields)
-            painter.setPen(QColor(draculaFields.at(index % draculaFields.size())));
-        auto value = line.value("text").toString();
-        if (value.isEmpty())
-            continue;
-        QFont font(line.value("font").toString());
-        font.setPixelSize(qRound(qBound(4., line.value("points").toDouble(), 96.) * 25.4 / 72 * pixelsPerMm));
-        font.setBold(line.value("bold").toBool());
-        value.replace("\r\n", "\n").replace('\r', '\n');
-        for (const auto &paragraph : value.split('\n')) {
-            if (paragraph.isEmpty()) {
-                advance(QFontMetricsF(font, &image).height());
-                continue;
-            }
-            QTextLayout layout(paragraph, font, &image);
+    QString paragraph;
+    QFont paragraphFont;
+    QList<QTextLayout::FormatRange> formats;
+    bool explicitBreak = false;
+    const auto drawParagraph = [&] {
+        if (!paragraph.isEmpty()) {
+            QTextLayout layout(paragraph, paragraphFont, &image);
             layout.setTextOption(options);
+            layout.setFormats(formats);
             layout.beginLayout();
             for (auto textLine = layout.createLine(); textLine.isValid(); textLine = layout.createLine()) {
                 textLine.setLineWidth(width);
@@ -197,9 +188,52 @@ RenderedLabel render(const QVariantMap &label, const QVariantList &lines, bool c
                 advance(textLine.height());
             }
             layout.endLayout();
-        layout.draw(&painter, QPointF(side, 0));
+            layout.draw(&painter, QPointF(side, 0));
+        } else if (explicitBreak) {
+            advance(QFontMetricsF(paragraphFont, &image).height());
+        }
+        paragraph.clear();
+        formats.clear();
+        explicitBreak = false;
+    };
+    painter.setClipRect(QRect(side, top, width, image.height() - top));
+    for (qsizetype index = 0; index < lines.size(); ++index) {
+        const auto line = lines.at(index).toMap();
+        if (!line.value("sameLine").toBool())
+            drawParagraph();
+        auto value = line.value("text").toString();
+        if (value.isEmpty())
+            continue;
+        QFont font(line.value("font").toString());
+        font.setPixelSize(qRound(qBound(4., line.value("points").toDouble(), 96.) * 25.4 / 72 * pixelsPerMm));
+        font.setBold(line.value("bold").toBool());
+        QTextCharFormat format;
+        format.setFont(font);
+        if (colorFields)
+            format.setForeground(QColor(draculaFields.at(index % draculaFields.size())));
+        value.replace("\r\n", "\n").replace('\r', '\n');
+        const auto parts = value.split('\n');
+        for (qsizetype part = 0; part < parts.size(); ++part) {
+            const auto &text = parts.at(part);
+            if (paragraph.isEmpty())
+                paragraphFont = font;
+            if (!text.isEmpty()) {
+                if (!paragraph.isEmpty() && !paragraph.back().isSpace() && !text.front().isSpace()) {
+                    paragraph.append(' ');
+                    ++formats.last().length;
+                }
+                formats.append({int(paragraph.size()), int(text.size()), format});
+                paragraph.append(text);
+            }
+            if (part + 1 < parts.size()) {
+                explicitBreak = true;
+                drawParagraph();
+                explicitBreak = true;
+                paragraphFont = font;
+            }
         }
     }
+    drawParagraph();
     painter.end();
     return {image, fits && bottom <= image.height()};
 }
@@ -519,6 +553,8 @@ QVariantMap shareableTemplate(const QVariantMap &label) {
             line.insert(key, source.value(key).toString());
         for (const auto *key : {"bold", "split", "uppercase", "suffix"})
             line.insert(key, source.value(key).toBool());
+        if (!lines.isEmpty() && source.value("sameLine").toBool())
+            line.insert("sameLine", true);
         line.insert("trimCount", qMax(1, source.value("trimCount", 3).toInt()));
         line.insert("trimOccurrence", source.value("trimOccurrence", 1).toInt());
         lines.append(line);
@@ -1043,9 +1079,7 @@ bool Backend::printBatch(const QVariantList &jobs) {
         return false;
     const bool usePrinterMargins = m_printSettings.value("usePrinterMargins").toBool();
     QList<QList<QRectF>> pages;
-#ifndef Q_OS_WIN
     QSizeF stock(0, 0);
-#endif
     for (qsizetype i = 0; i < jobs.size(); ++i) {
         const auto job = jobs.at(i).toMap();
         const auto label = job.value("label").toMap();
@@ -1061,9 +1095,7 @@ bool Backend::printBatch(const QVariantList &jobs) {
             report(tr("Enter text for label %1 before printing.").arg(i + 1));
             return false;
         }
-#ifndef Q_OS_WIN
         stock = stock.expandedTo(size);
-#endif
         pages.append(std::move(marks));
     }
     const auto preferred = m_printSettings.value("printer").toString();
@@ -1089,6 +1121,17 @@ bool Backend::printBatch(const QVariantList &jobs) {
     dialog.setOption(QAbstractPrintDialog::PrintSelection, false);
     if (dialog.exec() != QDialog::Accepted)
         return false;
+#ifdef Q_OS_WIN
+    const auto selectedLayout = printer.pageLayout();
+    const auto selectedStock = selectedLayout.fullRect(QPageLayout::Millimeter).size();
+    constexpr double stockToleranceMm = 0.5;
+    if (selectedStock.width() + stockToleranceMm < stock.width()
+        || selectedStock.height() + stockToleranceMm < stock.height()) {
+        // Request stock on this job after Windows has applied the selected driver's settings.
+        const auto paperSize = selectedLayout.orientation() == QPageLayout::Landscape ? stock.transposed() : stock;
+        printer.setPageSize(QPageSize(paperSize, QPageSize::Millimeter, tr("Spine labels"), QPageSize::ExactMatch));
+    }
+#endif
     QPointF origin;
     if (!usePrinterMargins) {
         // Subtract hardware margins from the app insets to avoid applying both.
@@ -1101,8 +1144,14 @@ bool Backend::printBatch(const QVariantList &jobs) {
         report(tr("Could not start the print job."));
         return false;
     }
+#ifdef Q_OS_WIN
+    // Qt's Windows high-resolution engine paints in device pixels on each axis.
+    const double x = printer.physicalDpiX() / 25.4;
+    const double y = printer.physicalDpiY() / 25.4;
+#else
     const double x = printer.logicalDpiX() / 25.4;
     const double y = printer.logicalDpiY() / 25.4;
+#endif
     const QTransform toDevice(x, 0, 0, y, origin.x() * x, origin.y() * y);
     for (qsizetype i = 0; i < pages.size(); ++i) {
         if (i > 0 && !printer.newPage()) {

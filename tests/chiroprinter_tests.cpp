@@ -431,6 +431,9 @@ private slots:
         const auto sourceId = source.branches().first().toMap().value("id").toString();
         auto label = source.newTemplate();
         label.insert("name", "Fiction");
+        auto sourceLines = label.value("lines").toList();
+        sourceLines.append(QVariantMap{{"code", "YEAR"}, {"points", 8}, {"sameLine", true}});
+        label.insert("lines", sourceLines);
         QVERIFY(source.saveTemplate(sourceId, label));
         const auto exportUrl = QUrl::fromLocalFile(dir.filePath("shared.json"));
         QVERIFY(source.saveBranch({{"name", "South"}}));
@@ -492,6 +495,7 @@ private slots:
         QCOMPARE(updated.size(), 2);
         QCOMPARE(updated.at(0).toMap().value("width").toDouble(), 50.8);
         QCOMPARE(updated.at(0).toMap().value("id"), localId);
+        QVERIFY(updated.at(0).toMap().value("lines").toList().at(1).toMap().value("sameLine").toBool());
         QVERIFY(destination.reviewBranchImport(exportUrl).isEmpty());
         QCOMPARE(destination.status(), QString("No changes to import."));
         QCOMPARE(destination.branches().first().toMap().value("templates").toList(), updated);
@@ -745,6 +749,43 @@ private slots:
         auto tightStock = label;
         tightStock.insert("height", (previousHeight + topInset - 1) / 12.0);
         QVERIFY(preview(tightStock, {compact}).value("fits").toBool());
+        auto first = compact;
+        first.insert("text", "A");
+        auto second = first;
+        second.insert("sameLine", true);
+        auto joined = first;
+        joined.insert("text", "A A");
+        QCOMPARE(preview(label, {first, second}).value("image"), preview(label, {joined}).value("image"));
+        QVERIFY(preview(label, {first, first}).value("image") != preview(label, {joined}).value("image"));
+
+        auto splitFirst = first;
+        splitFirst.insert("text", "A\nA");
+        joined.insert("text", "A\nA A");
+        QCOMPARE(preview(label, {splitFirst, second}).value("image"), preview(label, {joined}).value("image"));
+        auto missing = first;
+        missing.insert("text", "");
+        QCOMPARE(preview(label, {first, missing, second}).value("image"), preview(label, {first, first}).value("image"));
+
+        second.insert("points", 14);
+        second.insert("bold", true);
+        const auto mixed = previewImage(backend.preview(label, {first, second}, true));
+        const auto inkBounds = [&](const QColor &color) {
+            QRect bounds;
+            for (int y = 0; y < mixed.height(); ++y) {
+                for (int x = 0; x < mixed.width(); ++x) {
+                    if (mixed.pixelColor(x, y) == color)
+                        bounds |= QRect(x, y, 1, 1);
+                }
+            }
+            return bounds;
+        };
+        const auto leftInk = inkBounds(QColor("#8be9fd"));
+        const auto rightInk = inkBounds(QColor("#ff79c6"));
+        QVERIFY(!leftInk.isEmpty() && !rightInk.isEmpty());
+        QVERIFY(leftInk.right() < rightInk.left());
+        QVERIFY(leftInk.top() <= rightInk.bottom() && rightInk.top() <= leftInk.bottom());
+        QVERIFY(leftInk.height() < rightInk.height());
+
         auto overflow = lines.at(0).toMap();
         overflow.insert("text", QString(20, 'W'));
         QVERIFY(!preview(label, {overflow}).value("fits").toBool());
@@ -1208,6 +1249,8 @@ private slots:
         auto *name = item(window->contentItem(), "templateName");
         QVERIFY(name);
         QVERIFY(name->setProperty("text", "Test spine label"));
+        auto *firstLineOption = item(window->contentItem(), "templateSameLine0");
+        QVERIFY(firstLineOption && !firstLineOption->isVisible());
         press("addLine");
         auto *fixedText = item(window->contentItem(), "fixedText");
         QTRY_VERIFY((fixedText = item(window->contentItem(), "fixedText")));
@@ -1215,18 +1258,22 @@ private slots:
         QTest::keyClick(window, Qt::Key_F);
         QTest::keyClick(window, Qt::Key_I);
         QTest::keyClick(window, Qt::Key_C);
+        press("templateSameLine1");
         press("saveTemplate");
         const auto saved = backend.branches().first().toMap().value("templates").toList();
         QCOMPARE(saved.size(), 1);
         const auto lines = saved.first().toMap().value("lines").toList();
         QCOMPARE(lines.size(), 2);
         QCOMPARE(lines.at(1).toMap().value("value").toString(), QString("fic"));
+        QVERIFY(lines.at(1).toMap().value("sameLine").toBool());
 
         QTRY_VERIFY(!editor->property("visible").toBool());
         QVERIFY(templateInstructions->isVisible());
         press("editTemplateIcon");
         QTRY_VERIFY(editor->property("opened").toBool());
         QCOMPARE(item(window->contentItem(), "templateName")->property("text").toString(), QString("Test spine label"));
+        auto *sameLine = item(window->contentItem(), "templateSameLine1");
+        QVERIFY(sameLine && sameLine->property("checked").toBool());
         QVERIFY(QMetaObject::invokeMethod(editor, "close"));
         QTRY_VERIFY(!editor->property("visible").toBool());
 

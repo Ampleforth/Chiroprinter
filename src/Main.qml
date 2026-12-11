@@ -2189,7 +2189,7 @@ ApplicationWindow {
             for (const line of label.lines) {
                 const entry = Object.assign({code: "", value: "", font: defaultFont, bold: false, split: false,
                     prefix: "", suffix: false, uppercase: false, trimMode: "", trimCount: 3,
-                    trimOccurrence: 1, trimDelimiter: ""}, line)
+                    trimOccurrence: 1, trimDelimiter: "", sameLine: false}, line)
                 if (entry.trimMode === "beforeFirst" || entry.trimMode === "afterFirst") {
                     entry.trimMode = entry.trimMode === "beforeFirst" ? "beforeNth" : "afterNth"
                     entry.trimOccurrence = 1
@@ -2204,9 +2204,12 @@ ApplicationWindow {
             const collected = []
             for (let i = 0; i < builderRows.count; ++i) {
                 const line = builderRows.get(i)
-                collected.push({code: line.code, value: line.value, points: line.points, font: line.font,
-                                bold: line.bold, split: line.split, prefix: line.prefix, suffix: line.suffix, uppercase: line.uppercase,
-                                trimMode: line.trimMode, trimCount: line.trimCount, trimOccurrence: line.trimOccurrence, trimDelimiter: line.trimDelimiter})
+                const entry = {code: line.code, value: line.value, points: line.points, font: line.font,
+                               bold: line.bold, split: line.split, prefix: line.prefix, suffix: line.suffix, uppercase: line.uppercase,
+                               trimMode: line.trimMode, trimCount: line.trimCount, trimOccurrence: line.trimOccurrence, trimDelimiter: line.trimDelimiter}
+                if (i > 0 && line.sameLine)
+                    entry.sameLine = true
+                collected.push(entry)
             }
             sampleLines = collected
         }
@@ -2217,7 +2220,7 @@ ApplicationWindow {
             }
         }
         function addLine() {
-            builderRows.append({code: "", value: "", font: backend.newTemplate().lines[0].font, points: 10, bold: false, split: false, prefix: "", suffix: false, uppercase: false, trimMode: "", trimCount: 3, trimOccurrence: 1, trimDelimiter: ""})
+            builderRows.append({code: "", value: "", font: backend.newTemplate().lines[0].font, points: 10, bold: false, split: false, prefix: "", suffix: false, uppercase: false, trimMode: "", trimCount: 3, trimOccurrence: 1, trimDelimiter: "", sameLine: false})
             refresh()
             fields.positionViewAtEnd()
         }
@@ -2370,6 +2373,7 @@ ApplicationWindow {
                                 required property string prefix
                                 required property bool suffix
                                 required property bool uppercase
+                                required property bool sameLine
                                 required property string trimMode
                                 required property int trimCount
                                 required property int trimOccurrence
@@ -2519,6 +2523,13 @@ ApplicationWindow {
                                             text: qsTr("Move down")
                                             enabled: builderLine.index + 1 < builderRows.count
                                             onClicked: { builderRows.move(builderLine.index, builderLine.index + 1, 1); editor.refresh() }
+                                        }
+                                        TemplateCheckBox {
+                                            objectName: "templateSameLine" + builderLine.index
+                                            visible: builderLine.index > 0
+                                            text: qsTr("Same line as above")
+                                            checked: builderLine.sameLine
+                                            onToggled: editor.update(builderLine.index, "sameLine", checked)
                                         }
                                         Item { Layout.fillWidth: true }
                                         Button {
@@ -2681,7 +2692,7 @@ ApplicationWindow {
                     model: [
                         {heading: qsTr("1. Connect to Koha"), body: qsTr("In Koha, enable RESTOAuth2ClientCredentials and create an API key under More → Manage API keys for an account with catalogue permissions. In Chiroprinter, open the Settings gear and choose Koha API. Enter the staff HTTPS base URL, client ID and client secret, then save. The secret stays in your system credential store. For legacy connections, open SIP settings from the Koha API page and enter the server, port, institution and account details.")},
                         {heading: qsTr("2. Add branches and configure printing"), body: qsTr("Under Branches, add one entry per Koha Home Library code. Use the short code as the branch name so scanned items find the right templates. Under Settings → Print settings, set the global units, preferred printer and default size for new templates. Stock defaults to 1.25 inches wide by 1 inch tall. Existing templates have their own dimensions. On Windows, install the printer driver and select the matching stock in the system print dialog.")},
-                        {heading: qsTr("3. Build a spine-label template"), body: qsTr("Open Templates, choose a branch, then select New template. Name the template and check its dimensions. Add lines containing fixed text or Koha fields such as call number, author cutter, series volume or Accelerated Reader level. Set each line’s font, size and capitalization. Use Trim to keep characters or text around a delimiter, and add a prefix or suffix if needed. The preview links each line to its output by color. Choose Item Type, Shelving Location, or Collection Code and type the code. Add another rule if needed and choose whether any or all rules must match. Save the template. The pencil edits, the copy icon clones, and the trash can deletes after confirmation.")},
+                        {heading: qsTr("3. Build a spine-label template"), body: qsTr("Open Templates, choose a branch, then select New template. Name the template and check its dimensions. Add lines containing fixed text or Koha fields such as call number, author cutter, series volume or Accelerated Reader level. Set each entry’s font, size and capitalization. Select Same line as above to put an entry beside the one above it. Use Trim to keep characters or text around a delimiter, and add a prefix or suffix if needed. The preview links each line to its output by color. Choose Item Type, Shelving Location, or Collection Code and type the code. Add another rule if needed and choose whether any or all rules must match. Save the template. The pencil edits, the copy icon clones, and the trash can deletes after confirmation.")},
                         {heading: qsTr("4. Scan items and choose templates"), body: qsTr("Use a scanner in keyboard mode that sends Enter after each barcode, or type the barcode and press Enter. Auto-Query is on by default. It looks up each barcode as you add it and lets you pick templates directly on Scan. Turn Auto-Query off to queue barcodes and look them up together with Submit to Koha. Each result shows its Home Library and offers templates for that branch. If a result has no matching templates, check the branch code and template rules. Use the trash can to remove an item from the queue.")},
                         {heading: qsTr("5. Review and print"), body: qsTr("Select a template for every item, then open Review labels. Compare the preview with the stock and edit any label text that needs adjustment. Review edits affect only this batch. Select Print batch, confirm the printer and stock in the system dialog, and print. Choose New batch when you are ready to scan again.")},
                         {heading: qsTr("6. Share templates and change the appearance"), body: qsTr("In Settings → Share configuration, choose Export, check the branches to include, and save the JSON file. On another workstation, import it from the same screen and configure Koha and printing there. Settings → Appearance changes the theme for the current workstation. Dracula is the default, and Catppuccin Latte and Solarized Light are light options.")},
