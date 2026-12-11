@@ -33,7 +33,7 @@ Open **Templates**, select a branch, and choose **New template**. Branches and t
 
 ![Fictional branch templates showing matching rules and a sample label for 1984](docs/screenshots/templates.png)
 
-- **Build the label.** Each entry can use fixed text, a Koha field, or a custom field key. Set its font, point size, weight, capitalization, and optional prefix or suffix. Trim a field by character count or by a numbered delimiter occurrence. Select **Same line as above** to put an entry beside the one above it with a space between them. **Split words** puts each word on its own line. Ordinary wrapping keeps words whole.
+- **Build the label.** Each entry can use fixed text, a Koha field, or a custom field key. Set its font, point size, weight, capitalization, and optional prefix or suffix. Trim a field by character count or by a numbered delimiter occurrence. Select **Same line as above** to put an entry beside the one above it with a space between them. **Split words** puts each word on its own line. The app wraps at word boundaries first and tries hyphenation if the label would overflow.
 - **Choose the source fields.** Common choices include call number, title, author, author cutter, collection, item type, shelving location, series, volume, year, copy, and Accelerated Reader data from MARC 526. Custom keys such as `ITEM.inventory_number` and `MARC.521.a` let you use additional values when Koha supplies them.
 - **Set the matching rules.** Choose Item Type, Shelving Location, Collection Code, or a custom field. Enter the code used by that branch. **Match any (OR)** admits an item when at least one rule matches. **Match all (AND)** requires every rule. A template with no rules is offered for every item in its branch.
 - **Check the preview.** The builder uses colors to identify which fields produce each piece of text. The app lists Arial Rounded MT Bold, Calibri, and Tahoma. Install the fonts you intend to print with. The preview flags substitutions and text that exceeds the label.
@@ -46,12 +46,12 @@ Open **Templates**, select a branch, and choose **New template**. Branches and t
 
 1. Set your scanner to act as a keyboard and send Enter after each barcode. **Auto-Query** looks up each scan as it arrives. To make a batch query, turn it off, scan your items, and choose **Submit to Koha**.
 2. Review the title, author, Home Library, item type, and shelving location when available. Choose a template for each item. Use the trash icon to remove an item from the batch.
-3. Select **Review labels** to see the labels at their actual aspect ratio. Make final text edits in the review pane. Those edits apply to the current batch.
+3. Select **Review labels** to see the labels at their actual aspect ratio. Make final text edits in the review pane or fill in fields Koha left blank. Those edits apply to the current batch.
 4. Select **Print batch** to send one label per page in scan order. In the Windows print dialog, confirm the printer driver is using the correct label stock.
 
 ![Editable label previews for 1984, Fahrenheit 451, and The Giver](docs/screenshots/review-labels.png)
 
-**Use printer margins** is on by default in **Settings → Print settings**. The printer sets the margins and label feed. Previews show the template before the printer’s margins are applied. Turn the option off to add a 1/16-inch top inset and 1/8-inch side insets. Windows labels and their previews include a 3/32-inch downward adjustment to keep text clear of the top edge. Chiroprinter sends the labels at their actual size. If the form selected in the Windows print dialog is smaller than the labels, Chiroprinter requests the needed stock size for that job. The driver controls which sizes it accepts and may clip text outside its printable area.
+**Use printer margins** is on by default in **Settings → Print settings**. The printer sets the margins and label feed. Previews show the template before the printer’s margins are applied. Turn the option off to add a 1/16-inch top inset and 1/8-inch side insets. Windows labels and their previews add 3/32 inch at the top and 1/8 inch at the left. Chiroprinter sends the labels at their actual size. If the form selected in the Windows print dialog is smaller than the labels, Chiroprinter requests the needed stock size for that job. The driver controls which sizes it accepts and may clip text outside its printable area.
 
 | Shortcut | Action |
 | --- | --- |

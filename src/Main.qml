@@ -842,12 +842,16 @@ ApplicationWindow {
                                                     }
                                                     TextArea {
                                                         id: editedText
-                                                        objectName: "reviewText"
+                                                        objectName: lineEditor.modelData.missing ? "reviewMissingText" : "reviewText"
                                                         Layout.fillWidth: true
+                                                        Layout.minimumHeight: 38
                                                         text: lineEditor.modelData.text
+                                                        placeholderText: qsTr("Text to print")
+                                                        palette.base: win.backgroundColor
                                                         Accessible.name: lineEditor.modelData.code ? win.fieldName(lineEditor.modelData.code) : qsTr("Fixed text")
                                                         wrapMode: TextEdit.Wrap
                                                         selectByMouse: true
+                                                        FieldOutline { focused: editedText.activeFocus }
                                                         onTextChanged: if (text !== lineEditor.modelData.text) {
                                                             const job = win.reviewJobs[jobCard.index]
                                                             job.lines[lineEditor.index].text = text

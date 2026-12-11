@@ -1,5 +1,6 @@
 #include <QDir>
 #include <QApplication>
+#include <QFontDatabase>
 #include <QImage>
 #include <cmath>
 #include <QJSValue>
@@ -728,9 +729,12 @@ private slots:
         QVERIFY(appOrigin.x() < image.width() && appOrigin.y() < image.height());
         QCOMPARE(appOrigin - driverOrigin, QPoint(sideInset, topInset));
         int feedOffset = 0;
+        int leftOffset = 0;
 #ifdef Q_OS_WIN
         feedOffset = qRound(12 * 25.4 * 3 / 32);
+        leftOffset = qRound(12 * 25.4 / 8);
         QVERIFY(driverOrigin.y() >= feedOffset);
+        QVERIFY(driverOrigin.x() >= leftOffset);
 #endif
 
         auto wrapped = lines.at(0).toMap();
@@ -791,8 +795,24 @@ private slots:
         QVERIFY(leftInk.top() <= rightInk.bottom() && rightInk.top() <= leftInk.bottom());
         QVERIFY(leftInk.height() < rightInk.height());
 
+        auto longWord = first;
+        const auto monospace = QFontDatabase::systemFont(QFontDatabase::FixedFont);
+        longWord.insert("font", monospace.family());
+        longWord.insert("text", "AAAAAAA");
+        font.setFamily(monospace.family());
+        const auto letterWidth = QFontMetricsF(font, &referenceSize).horizontalAdvance('A');
+        auto narrowStock = label;
+        narrowStock.insert("width", (qCeil(letterWidth * 4.2) + sideInset * 2 + leftOffset) / 12.0);
+        const auto hyphenated = preview(narrowStock, {longWord});
+        QVERIFY(hyphenated.value("fits").toBool());
+        auto explicitHyphen = longWord;
+        explicitHyphen.insert("text", QStringLiteral("AAA\u00adAAAA"));
+        QCOMPARE(hyphenated.value("image"), preview(narrowStock, {explicitHyphen}).value("image"));
+        explicitHyphen.insert("text", "AAA\nAAAA");
+        QVERIFY(hyphenated.value("image") != preview(narrowStock, {explicitHyphen}).value("image"));
+
         auto overflow = lines.at(0).toMap();
-        overflow.insert("text", QString(20, 'W'));
+        overflow.insert("text", QString(100, 'W'));
         QVERIFY(!preview(label, {overflow}).value("fits").toBool());
 #ifdef Q_OS_LINUX
         auto pdfPath = dir.filePath("label.pdf");
@@ -1430,7 +1450,11 @@ private slots:
         QTRY_VERIFY((ruleCell = item(window->contentItem(), "templateRuleCell"))
                     && ruleCell->property("text").toString() == styledRule("OR"));
         QVERIFY(backend.saveTheme("dracula"));
-        QVERIFY(backend.saveTemplate(window->property("branchId").toString(), originalLabel));
+        auto reviewLabel = originalLabel;
+        auto reviewFields = reviewLabel.value("lines").toList();
+        reviewFields.append(QVariantMap{{"code", "SERIES"}, {"points", 8}});
+        reviewLabel.insert("lines", reviewFields);
+        QVERIFY(backend.saveTemplate(window->property("branchId").toString(), reviewLabel));
         const auto mainTemplate = saved.first().toMap().value("id");
         QVERIFY(backend.saveBranch({{"name", "EAST"}}));
         const auto eastBranch = backend.branches().last().toMap().value("id").toString();
@@ -1507,6 +1531,19 @@ private slots:
         QCOMPARE(jobs.first().toMap().value("lines").toList().first().toMap().value("text").toString(), QString("x"));
         QCOMPARE(jobs.last().toMap().value("lines").toList().first().toMap().value("text").toString(), QString("641.5\nADA"));
         QTRY_VERIFY(preview->property("source") != reviewedImage);
+        const auto previewWithoutSeries = preview->property("source");
+        auto *missingSeries = item(window->contentItem(), "reviewMissingText");
+        QVERIFY(missingSeries && missingSeries->isVisible() && missingSeries->height() >= 38);
+        QVERIFY(missingSeries->property("text").toString().isEmpty());
+        QCOMPARE(missingSeries->property("placeholderText").toString(), QString("Text to print"));
+        press("reviewMissingText");
+        QTRY_VERIFY(missingSeries->hasActiveFocus());
+        QTest::keyClick(window, Qt::Key_B);
+        const auto updatedJobs = window->property("reviewJobs").value<QJSValue>().toVariant().toList();
+        const auto series = updatedJobs.first().toMap().value("lines").toList().last().toMap();
+        QCOMPARE(series.value("code").toString(), QString("SERIES"));
+        QCOMPARE(series.value("text").toString(), QString("b"));
+        QTRY_VERIFY(preview->property("source") != previewWithoutSeries);
 
         QVERIFY(QMetaObject::invokeMethod(window, "resetBatch"));
         press("autoQuery");

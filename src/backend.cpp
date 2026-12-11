@@ -33,8 +33,10 @@ constexpr double labelSideInsetMm = 25.4 / 8.0;
 constexpr double labelTopInsetMm = 25.4 / 16.0;
 #ifdef Q_OS_WIN
 constexpr double labelFeedOffsetMm = 25.4 * (3.0 / 32.0);
+constexpr double labelLeftOffsetMm = 25.4 / 8.0;
 #else
 constexpr double labelFeedOffsetMm = 0;
+constexpr double labelLeftOffsetMm = 0;
 #endif
 constexpr double lineTighteningPixels = 0.75 * 25.4 / 72 * pixelsPerMm;
 const QStringList draculaFields{"#8be9fd", "#ff79c6", "#50fa7b", "#bd93f9",
@@ -155,19 +157,43 @@ struct RenderedLabel {
     bool fits = false;
 };
 
-RenderedLabel render(const QVariantMap &label, const QVariantList &lines, bool colorFields, bool usePrinterMargins) {
+QString withHyphenationPoints(const QString &text) {
+    QString result;
+    result.reserve(text.size());
+    QTextBoundaryFinder boundaries(QTextBoundaryFinder::Grapheme, text);
+    qsizetype start = 0;
+    bool previousLetter = false;
+    for (auto end = boundaries.toNextBoundary(); end >= 0; end = boundaries.toNextBoundary()) {
+        const auto cluster = QStringView(text).mid(start, end - start);
+        const auto first = cluster.front();
+        const bool letter = first.isHighSurrogate() && cluster.size() > 1
+            ? QChar::isLetter(QChar::surrogateToUcs4(first, cluster.at(1))) : first.isLetter();
+        if (previousLetter && letter)
+            result.append(QChar::SoftHyphen);
+        result.append(cluster);
+        previousLetter = letter;
+        start = end;
+    }
+    return result;
+}
+
+RenderedLabel renderLabel(const QVariantMap &label, const QVariantList &lines, bool colorFields,
+                          bool usePrinterMargins, bool hyphenate) {
     const auto size = dimensions(label);
     if (!size.isValid() || lines.isEmpty())
         return {};
     QImage image(qRound(size.width() * pixelsPerMm), qRound(size.height() * pixelsPerMm), QImage::Format_RGB32);
     image.fill(colorFields ? QColor("#282a36") : QColor(Qt::white));
+    const int sideInset = usePrinterMargins ? 0 : qCeil(pixelsPerMm * labelSideInsetMm);
+    const int left = sideInset + qRound(pixelsPerMm * labelLeftOffsetMm);
+    const int top = qRound(pixelsPerMm * labelFeedOffsetMm)
+        + (usePrinterMargins ? 0 : qCeil(pixelsPerMm * labelTopInsetMm));
+    const int width = image.width() - left - sideInset;
+    if (width <= 0 || top >= image.height())
+        return {image, false};
     QPainter painter(&image);
     painter.setRenderHint(QPainter::TextAntialiasing);
     painter.setPen(Qt::black);
-    const int side = usePrinterMargins ? 0 : qCeil(pixelsPerMm * labelSideInsetMm);
-    const int top = qRound(pixelsPerMm * labelFeedOffsetMm)
-        + (usePrinterMargins ? 0 : qCeil(pixelsPerMm * labelTopInsetMm));
-    const int width = image.width() - side * 2;
     qreal y = top;
     qreal bottom = top;
     bool fits = true;
@@ -194,7 +220,7 @@ RenderedLabel render(const QVariantMap &label, const QVariantList &lines, bool c
                 advance(textLine.height());
             }
             layout.endLayout();
-            layout.draw(&painter, QPointF(side, 0));
+            layout.draw(&painter, QPointF(left, 0));
         } else if (explicitBreak) {
             advance(QFontMetricsF(paragraphFont, &image).height());
         }
@@ -202,7 +228,7 @@ RenderedLabel render(const QVariantMap &label, const QVariantList &lines, bool c
         formats.clear();
         explicitBreak = false;
     };
-    painter.setClipRect(QRect(side, top, width, image.height() - top));
+    painter.setClipRect(QRect(left, top, width, image.height() - top));
     for (qsizetype index = 0; index < lines.size(); ++index) {
         const auto line = lines.at(index).toMap();
         if (!line.value("sameLine").toBool())
@@ -218,6 +244,8 @@ RenderedLabel render(const QVariantMap &label, const QVariantList &lines, bool c
         if (colorFields)
             format.setForeground(QColor(draculaFields.at(index % draculaFields.size())));
         value.replace("\r\n", "\n").replace('\r', '\n');
+        if (hyphenate)
+            value = withHyphenationPoints(value);
         const auto parts = value.split('\n');
         for (qsizetype part = 0; part < parts.size(); ++part) {
             const auto &text = parts.at(part);
@@ -242,6 +270,17 @@ RenderedLabel render(const QVariantMap &label, const QVariantList &lines, bool c
     drawParagraph();
     painter.end();
     return {image, fits && bottom <= image.height()};
+}
+
+RenderedLabel render(const QVariantMap &label, const QVariantList &lines, bool colorFields, bool usePrinterMargins) {
+    auto original = renderLabel(label, lines, colorFields, usePrinterMargins, false);
+    if (!original.fits && !original.image.isNull()) {
+        // Qt draws a soft hyphen only when it wraps at that point.
+        auto hyphenated = renderLabel(label, lines, colorFields, usePrinterMargins, true);
+        if (hyphenated.fits)
+            return hyphenated;
+    }
+    return original;
 }
 
 QList<QRectF> blackMarks(const QImage &image, const QSizeF &size) {
