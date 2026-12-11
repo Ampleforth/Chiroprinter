@@ -5,9 +5,6 @@
 #include "siplookup.h"
 #include "credentials.h"
 #include "kohaapi.h"
-#ifdef Q_OS_WIN
-#include "printbitmap.h"
-#endif
 
 #include <QBuffer>
 #include <QDir>
@@ -1126,21 +1123,13 @@ bool Backend::printBatch(const QVariantList &jobs) {
     if (jobs.isEmpty())
         return false;
     const bool usePrinterMargins = m_printSettings.value("usePrinterMargins").toBool();
-#ifdef Q_OS_WIN
-    struct Page {
-        QSizeF size;
-        QImage image;
-    };
-    QList<Page> pages;
-#else
     QList<QList<QRectF>> pages;
-#endif
     QSizeF stock(0, 0);
     for (qsizetype i = 0; i < jobs.size(); ++i) {
         const auto job = jobs.at(i).toMap();
         const auto label = job.value("label").toMap();
         const auto lines = job.value("lines").toList();
-        auto drawn = render(label, lines, false, usePrinterMargins);
+        const auto drawn = render(label, lines, false, usePrinterMargins);
         if (!drawn.fits) {
             report(tr("Label %1 does not fit. Check its text and dimensions.").arg(i + 1));
             return false;
@@ -1152,11 +1141,7 @@ bool Backend::printBatch(const QVariantList &jobs) {
             return false;
         }
         stock = stock.expandedTo(size);
-#ifdef Q_OS_WIN
-        pages.append(Page{size, std::move(drawn.image)});
-#else
         pages.append(std::move(marks));
-#endif
     }
     const auto preferred = m_printSettings.value("printer").toString();
     const auto driver = preferred.isEmpty() ? QPrinterInfo::defaultPrinter() : QPrinterInfo::printerInfo(preferred);
@@ -1208,29 +1193,22 @@ bool Backend::printBatch(const QVariantList &jobs) {
     // Qt's Windows high-resolution engine paints in device pixels on each axis.
     const double x = printer.physicalDpiX() / 25.4;
     const double y = printer.physicalDpiY() / 25.4;
-    const QPoint deviceOrigin(qRound(origin.x() * x), qRound(origin.y() * y));
 #else
     const double x = printer.logicalDpiX() / 25.4;
     const double y = printer.logicalDpiY() / 25.4;
-    const QTransform toDevice(x, 0, 0, y, origin.x() * x, origin.y() * y);
 #endif
+    const QTransform toDevice(x, 0, 0, y, origin.x() * x, origin.y() * y);
     for (qsizetype i = 0; i < pages.size(); ++i) {
         if (i > 0 && !printer.newPage()) {
             painter.end();
             report(tr("The print job stopped while preparing label %1. Check the printer queue before retrying.").arg(i + 1));
             return false;
         }
-#ifdef Q_OS_WIN
-        const auto &page = pages.at(i);
-        const QSize deviceSize(qMax(1, qRound(page.size.width() * x)), qMax(1, qRound(page.size.height() * y)));
-        painter.drawImage(deviceOrigin, labelPrintBitmap(page.image, deviceSize));
-#else
         const auto &marks = pages.at(i);
         painter.setWorldTransform(toDevice);
         painter.setPen(Qt::NoPen);
         painter.setBrush(Qt::black);
         painter.drawRects(marks.constData(), static_cast<int>(marks.size()));
-#endif
     }
     if (!painter.end() || printer.printerState() == QPrinter::Error) {
         report(tr("The print job failed. Check the printer queue before retrying."));
