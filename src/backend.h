@@ -20,7 +20,6 @@ class Backend : public QObject {
     Q_PROPERTY(bool busy READ busy NOTIFY lookupChanged)
     Q_PROPERTY(QString licenseText READ licenseText CONSTANT)
     Q_PROPERTY(QStringList fonts READ fonts CONSTANT)
-    Q_PROPERTY(QStringList fieldColors READ fieldColors CONSTANT)
     Q_PROPERTY(QStringList skippedTitleWords READ skippedTitleWords NOTIFY skippedTitleWordsChanged)
     Q_PROPERTY(QStringList defaultSkippedTitleWords READ defaultSkippedTitleWords CONSTANT)
 
@@ -37,7 +36,6 @@ public:
     bool busy() const;
     QString licenseText() const;
     QStringList fonts() const;
-    QStringList fieldColors() const;
     QStringList skippedTitleWords() const { return m_skippedTitleWords; }
     static QStringList defaultSkippedTitleWords();
 

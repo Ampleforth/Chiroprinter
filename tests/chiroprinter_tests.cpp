@@ -275,6 +275,10 @@ private slots:
                 QVERIFY(ratio(color("outline"), color(surface)) >= 3.0);
             }
             QVERIFY(ratio(color("highlightText"), color("accent")) >= 4.5);
+            const auto fields = theme.value("fields").toStringList();
+            QCOMPARE(fields.size(), 8);
+            for (const auto &field : fields)
+                QVERIFY(ratio(QColor(field), color("background")) >= 4.5);
             const QColor operatorInk(color("ruleOperator").name());
             QVERIFY(ratio(operatorInk, color("background")) >= 7.0);
             QVERIFY(ratio(operatorInk, color("surface")) >= 7.0);
@@ -845,6 +849,24 @@ private slots:
         QVERIFY(leftInk.top() <= rightInk.bottom() && rightInk.top() <= leftInk.bottom());
         QVERIFY(leftInk.height() < rightInk.height());
 
+        auto moved = first;
+        moved.insert("colorIndex", 1);
+        const auto plain = preview(label, {first});
+        for (const auto &entry : backend.themes()) {
+            const auto theme = entry.toMap();
+            QVERIFY(backend.saveTheme(theme.value("id").toString()));
+            const auto themed = previewImage(backend.preview(label, {moved}, true));
+            QCOMPARE(themed.pixelColor(0, 0), QColor(theme.value("background").toString()));
+            const QColor ink(theme.value("fields").toStringList().at(1));
+            bool found = false;
+            for (int y = 0; y < themed.height() && !found; ++y)
+                for (int x = 0; x < themed.width() && !found; ++x)
+                    found = themed.pixelColor(x, y) == ink;
+            QVERIFY(found);
+            QCOMPARE(preview(label, {moved}), plain);
+        }
+        QVERIFY(backend.saveTheme("dracula"));
+
         auto longWord = first;
         const auto monospace = QFontDatabase::systemFont(QFontDatabase::FixedFont);
         longWord.insert("font", monospace.family());
@@ -1207,15 +1229,23 @@ private slots:
         auto *settingsTabs = item(window->contentItem(), "settingsTabs");
         QVERIFY(settingsTabs);
         QCOMPARE(settingsTabs->property("count").toInt(), 6);
+        const auto originalSize = window->size();
+        window->resize(window->minimumSize());
         QVERIFY(settingsTabs->setProperty("currentIndex", 3));
-        auto *appearanceTheme = item(window->contentItem(), "appearanceTheme");
-        QVERIFY(appearanceTheme);
-        QCOMPARE(appearanceTheme->property("count").toInt(), 7);
-        QVERIFY(appearanceTheme->setProperty("currentIndex", 1));
-        QVERIFY(QMetaObject::invokeMethod(appearanceTheme, "activated", Q_ARG(int, 1)));
+        QTRY_VERIFY(settings->property("height").toReal() <= window->height());
+        for (const auto &theme : backend.themes()) {
+            const auto *tile = item(window->contentItem(), "theme-" + theme.toMap()["id"].toString());
+            QVERIFY(tile && tile->isVisible());
+            QCOMPARE(tile->property("text").toString(), theme.toMap()["name"].toString());
+        }
+        press("theme-rosewater");
+        QTRY_COMPARE(window->color(), QColor("#fff5f5"));
+        window->resize(originalSize);
+        press("theme-catppuccin-latte");
         QTRY_COMPARE(window->color(), QColor("#eff1f5"));
         QCOMPARE(backend.themeId(), QString("catppuccin-latte"));
-        QVERIFY(backend.saveTheme("dracula"));
+        QVERIFY(item(window->contentItem(), "theme-catppuccin-latte")->property("selected").toBool());
+        press("theme-dracula");
         QTRY_COMPARE(window->color(), QColor("#282a36"));
         QVERIFY(settingsTabs->setProperty("currentIndex", 4));
         const auto *wordsInput = item(window->contentItem(), "skippedTitleWordsInput");
@@ -1360,6 +1390,11 @@ private slots:
         QCOMPARE(item(window->contentItem(), "templateName")->property("text").toString(), QString("Test spine label"));
         auto *sameLine = item(window->contentItem(), "templateSameLine1");
         QVERIFY(sameLine && sameLine->property("checked").toBool());
+        press("moveLineUp1");
+        const auto reordered = editor->property("labelDraft").value<QJSValue>().toVariant().toMap()["lines"].toList();
+        QCOMPARE(reordered.first().toMap()["value"].toString(), QString("fic"));
+        QCOMPARE(reordered.first().toMap()["colorIndex"].toInt(), 1);
+        QCOMPARE(reordered.last().toMap()["colorIndex"].toInt(), 0);
         QVERIFY(QMetaObject::invokeMethod(editor, "close"));
         QTRY_VERIFY(!editor->property("visible").toBool());
 

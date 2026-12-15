@@ -12,6 +12,9 @@ ApplicationWindow {
     visible: true
     title: qsTr("Chiroprinter")
     readonly property var colors: backend.themes.find(entry => entry.id === backend.themeId) || backend.themes[0]
+    function fieldColor(index) {
+        return colors.fields[index % colors.fields.length]
+    }
     readonly property color backgroundColor: colors.background
     readonly property color surfaceColor: colors.surface
     readonly property color alternateColor: colors.background
@@ -1064,7 +1067,7 @@ ApplicationWindow {
                                 visible: templateGrid.count > 0
                                 readonly property var label: templateGrid.previewTemplate
                                 readonly property var sampleLines: label.id ? backend.resolve(label, win.fictionalLabelRecord) : []
-                                readonly property var rendering: label.id
+                                readonly property var rendering: label.id && backend.themeId
                                     ? backend.preview(label, sampleLines, true, win.usePrinterMargins) : ({})
                                 ColumnLayout {
                                     anchors.fill: parent
@@ -1108,7 +1111,7 @@ ApplicationWindow {
                                                 Layout.alignment: Qt.AlignTop
                                                 Layout.topMargin: 4
                                                 radius: 2
-                                                color: backend.fieldColors[legendLine.index % backend.fieldColors.length]
+                                                color: win.fieldColor(legendLine.modelData.colorIndex ?? legendLine.index)
                                                 border.color: win.colors.outline
                                             }
                                             ColumnLayout {
@@ -1358,11 +1361,11 @@ ApplicationWindow {
                             columns: 2
                             Layout.fillWidth: true
                             Label { text: qsTr("Koha staff URL") }
-                            TextField { id: apiUrl; Layout.fillWidth: true; Accessible.name: qsTr("Koha staff URL") }
+                            TemplateTextField { id: apiUrl; Layout.fillWidth: true; Accessible.name: qsTr("Koha staff URL") }
                             Label { text: qsTr("Client ID") }
-                            TextField { id: apiClient; Layout.fillWidth: true; Accessible.name: qsTr("Client ID") }
+                            TemplateTextField { id: apiClient; Layout.fillWidth: true; Accessible.name: qsTr("Client ID") }
                             Label { text: qsTr("Client secret") }
-                            TextField { id: apiSecret; Layout.fillWidth: true; echoMode: TextInput.Password; Accessible.name: qsTr("Client secret") }
+                            TemplateTextField { id: apiSecret; Layout.fillWidth: true; echoMode: TextInput.Password; Accessible.name: qsTr("Client secret") }
                         }
                         Caption { Layout.fillWidth: true; text: qsTr("The client secret is saved in your system credential store. Leave it blank to keep the saved secret.") }
                         Caption { Layout.fillWidth: true; text: settingsEditor.resultStatus; visible: text.length > 0 }
@@ -1422,14 +1425,14 @@ ApplicationWindow {
                                 onActivated: printEditor.changeUnits(currentIndex === 0)
                             }
                             Label { text: printEditor.inches ? qsTr("Label width (in)") : qsTr("Label width (mm)") }
-                            TextField {
+                            TemplateTextField {
                                 id: stockWidth
                                 objectName: "stockWidth"
                                 Layout.fillWidth: true
                                 Accessible.name: printEditor.inches ? qsTr("Label width (in)") : qsTr("Label width (mm)")
                             }
                             Label { text: printEditor.inches ? qsTr("Label height (in)") : qsTr("Label height (mm)") }
-                            TextField {
+                            TemplateTextField {
                                 id: stockHeight
                                 objectName: "stockHeight"
                                 Layout.fillWidth: true
@@ -1507,34 +1510,89 @@ ApplicationWindow {
                 }
                 ColumnLayout {
                     Layout.fillWidth: true
-                    RowLayout {
+                    Label { text: qsTr("Theme"); font.bold: true }
+                    GridLayout {
                         Layout.fillWidth: true
-                        Label { text: qsTr("Theme") }
-                        ComboBox {
-                            id: themePicker
-                            objectName: "appearanceTheme"
-                            Layout.fillWidth: true
-                            model: backend.themes
-                            textRole: "name"
-                            valueRole: "id"
-                            currentIndex: backend.themes.findIndex(entry => entry.id === backend.themeId)
-                            Accessible.name: qsTr("Theme")
-                            onActivated: if (!backend.saveTheme(currentValue))
-                                currentIndex = indexOfValue(backend.themeId)
-                        }
-                    }
-                    Row {
-                        spacing: 7
+                        columns: 2
+                        columnSpacing: 10
+                        rowSpacing: 6
                         Repeater {
-                            model: [win.backgroundColor, win.surfaceColor, win.tableHeaderColor, win.selectionColor,
-                                    win.editColor, win.copyColor, win.dangerColor]
-                            delegate: Rectangle {
-                                required property color modelData
-                                width: 23
-                                height: 23
-                                radius: 3
-                                color: modelData
-                                border.color: win.gridColor
+                            model: backend.themes
+                            delegate: AbstractButton {
+                                id: tile
+                                required property var modelData
+                                readonly property bool selected: backend.themeId === modelData.id
+                                objectName: "theme-" + modelData.id
+                                Layout.fillWidth: true
+                                Layout.preferredWidth: 240
+                                implicitHeight: Math.max(70, contentItem.implicitHeight + 2 * padding)
+                                padding: 6
+                                text: modelData.name
+                                Accessible.role: Accessible.RadioButton
+                                Accessible.checked: selected
+                                onClicked: backend.saveTheme(modelData.id)
+                                background: Rectangle {
+                                    radius: 5
+                                    color: tile.modelData.background
+                                    border.width: tile.selected || tile.activeFocus ? 2 : 1
+                                    border.color: tile.selected || tile.hovered || tile.activeFocus
+                                                  ? win.selectionColor : win.colors.outline
+                                }
+                                contentItem: Column {
+                                    spacing: 4
+                                    Label {
+                                        width: parent.width
+                                        text: tile.text
+                                        color: tile.modelData.text
+                                        font.bold: tile.selected
+                                        elide: Text.ElideRight
+                                        rightPadding: 22
+                                        Label {
+                                            anchors.right: parent.right
+                                            text: "✓"
+                                            color: tile.modelData.accent
+                                            visible: tile.selected
+                                        }
+                                    }
+                                    Rectangle {
+                                        width: parent.width
+                                        height: 35
+                                        radius: 2
+                                        color: tile.modelData.surface
+                                        border.color: tile.modelData.grid
+                                        Rectangle {
+                                            x: 1; y: 1
+                                            width: parent.width - 2
+                                            height: 11
+                                            color: tile.modelData.header
+                                        }
+                                        Repeater {
+                                            model: 3
+                                            delegate: Row {
+                                                required property int index
+                                                x: 7
+                                                y: 5 + 11 * index
+                                                spacing: 10
+                                                Rectangle {
+                                                    width: 34; height: 3
+                                                    color: index === 0 ? tile.modelData.accent : tile.modelData.secondary
+                                                }
+                                                Rectangle {
+                                                    width: [46, 88, 66][index]; height: 3
+                                                    color: index === 0 ? tile.modelData.accent : tile.modelData.text
+                                                }
+                                            }
+                                        }
+                                        Rectangle {
+                                            anchors.right: parent.right
+                                            anchors.rightMargin: 7
+                                            y: 16
+                                            width: 32; height: 14
+                                            radius: 2
+                                            color: tile.modelData.accent
+                                        }
+                                    }
+                                }
                             }
                         }
                     }
@@ -1559,17 +1617,21 @@ ApplicationWindow {
                         Layout.fillWidth: true
                         text: qsTr("First word of title skips these words at the start of a title, regardless of capitalization. Enter one word per line, or separate words with commas.")
                     }
-                    ScrollView {
+                    Item {
                         Layout.fillWidth: true
                         Layout.fillHeight: true
                         Layout.preferredHeight: 200
-                        TextArea {
-                            id: titleWordsInput
-                            objectName: "skippedTitleWordsInput"
-                            Accessible.name: qsTr("Skipped title words")
-                            selectByMouse: true
-                            wrapMode: TextEdit.Wrap
+                        ScrollView {
+                            anchors.fill: parent
+                            TextArea {
+                                id: titleWordsInput
+                                objectName: "skippedTitleWordsInput"
+                                Accessible.name: qsTr("Skipped title words")
+                                selectByMouse: true
+                                wrapMode: TextEdit.Wrap
+                            }
                         }
+                        FieldOutline { focused: titleWordsInput.activeFocus }
                     }
                     Caption { Layout.fillWidth: true; text: settingsEditor.resultStatus; visible: text.length > 0 }
                     RowLayout {
@@ -1970,7 +2032,7 @@ ApplicationWindow {
                             choices.setProperty(importRow.index, "action", currentValue)
                         }
                     }
-                    TextField {
+                    TemplateTextField {
                         objectName: "importTemplateName"
                         Layout.preferredWidth: 185
                         visible: importRow.action === "rename"
@@ -2075,15 +2137,15 @@ ApplicationWindow {
                 Layout.fillWidth: true
                 columnSpacing: 14
                 Label { text: qsTr("SIP server address") }
-                TextField { id: host; objectName: "sipHost"; Layout.fillWidth: true; Accessible.name: qsTr("SIP server address") }
+                TemplateTextField { id: host; objectName: "sipHost"; Layout.fillWidth: true; Accessible.name: qsTr("SIP server address") }
                 Label { text: qsTr("Port") }
-                TextField { id: port; objectName: "sipPort"; Layout.fillWidth: true; Accessible.name: qsTr("Port"); validator: IntValidator { bottom: 1; top: 65535 } }
+                TemplateTextField { id: port; objectName: "sipPort"; Layout.fillWidth: true; Accessible.name: qsTr("Port"); validator: IntValidator { bottom: 1; top: 65535 } }
                 Label { text: qsTr("SIP institution code") }
-                TextField { id: institution; objectName: "sipInstitution"; Layout.fillWidth: true; Accessible.name: qsTr("SIP institution code") }
+                TemplateTextField { id: institution; objectName: "sipInstitution"; Layout.fillWidth: true; Accessible.name: qsTr("SIP institution code") }
                 Label { text: qsTr("SIP username") }
-                TextField { id: username; objectName: "sipUsername"; Layout.fillWidth: true; Accessible.name: qsTr("SIP username") }
+                TemplateTextField { id: username; objectName: "sipUsername"; Layout.fillWidth: true; Accessible.name: qsTr("SIP username") }
                 Label { text: qsTr("SIP password") }
-                TextField { id: password; objectName: "sipPassword"; Layout.fillWidth: true; echoMode: TextInput.Password; Accessible.name: qsTr("SIP password") }
+                TemplateTextField { id: password; objectName: "sipPassword"; Layout.fillWidth: true; echoMode: TextInput.Password; Accessible.name: qsTr("SIP password") }
             }
             CheckBox { id: tls; text: qsTr("Use TLS") }
             CheckBox { id: checksum; text: qsTr("Use SIP checksums") }
@@ -2183,7 +2245,7 @@ ApplicationWindow {
             }
             return label
         }
-        readonly property var rendered: backend.preview(labelDraft, backend.resolve(labelDraft, sampleRecord), true, win.usePrinterMargins)
+        readonly property var rendered: backend.themeId && backend.preview(labelDraft, backend.resolve(labelDraft, sampleRecord), true, win.usePrinterMargins)
         readonly property var trimModes: ["", "firstChars", "lastChars", "beforeNth", "afterNth", "beforeLast", "afterLast"]
         readonly property var choices: ["", "CS", "AB", "AJ", "AUTHOR", "AUTHOR.last", "AUTHOR.first", "AUTHOR.initial",
             "AUTHOR.cutter", "SUBJECT", "SUBJECT.last", "SUBJECT.cutter", "TITLE.first", "SERIES", "SERIES.volume", "YEAR",
@@ -2204,7 +2266,7 @@ ApplicationWindow {
             builderRows.clear()
             const defaultFont = backend.newTemplate().lines[0].font
             for (const line of label.lines) {
-                const entry = Object.assign({code: "", value: "", font: defaultFont, bold: false, split: false,
+                const entry = Object.assign({colorIndex: builderRows.count, code: "", value: "", font: defaultFont, bold: false, split: false,
                     prefix: "", suffix: false, uppercase: false, trimMode: "", trimCount: 3,
                     trimOccurrence: 1, trimDelimiter: "", sameLine: false}, line)
                 if (entry.trimMode === "beforeFirst" || entry.trimMode === "afterFirst") {
@@ -2221,7 +2283,7 @@ ApplicationWindow {
             const collected = []
             for (let i = 0; i < builderRows.count; ++i) {
                 const line = builderRows.get(i)
-                const entry = {code: line.code, value: line.value, points: line.points, font: line.font,
+                const entry = {colorIndex: line.colorIndex, code: line.code, value: line.value, points: line.points, font: line.font,
                                bold: line.bold, split: line.split, prefix: line.prefix, suffix: line.suffix, uppercase: line.uppercase,
                                trimMode: line.trimMode, trimCount: line.trimCount, trimOccurrence: line.trimOccurrence, trimDelimiter: line.trimDelimiter}
                 if (i > 0 && line.sameLine)
@@ -2237,7 +2299,11 @@ ApplicationWindow {
             }
         }
         function addLine() {
-            builderRows.append({code: "", value: "", font: backend.newTemplate().lines[0].font, points: 10, bold: false, split: false, prefix: "", suffix: false, uppercase: false, trimMode: "", trimCount: 3, trimOccurrence: 1, trimDelimiter: "", sameLine: false})
+            const counts = Array(win.colors.fields.length).fill(0)
+            for (let i = 0; i < builderRows.count; ++i)
+                ++counts[builderRows.get(i).colorIndex % counts.length]
+            const colorIndex = counts.indexOf(Math.min(...counts))
+            builderRows.append({colorIndex: colorIndex, code: "", value: "", font: backend.newTemplate().lines[0].font, points: 10, bold: false, split: false, prefix: "", suffix: false, uppercase: false, trimMode: "", trimCount: 3, trimOccurrence: 1, trimDelimiter: "", sameLine: false})
             refresh()
             fields.positionViewAtEnd()
         }
@@ -2380,6 +2446,7 @@ ApplicationWindow {
                             delegate: Panel {
                                 id: builderLine
                                 objectName: "templateBuilderLine"
+                                required property int colorIndex
                                 required property int index
                                 required property string code
                                 required property string value
@@ -2403,7 +2470,7 @@ ApplicationWindow {
                                     anchors.top: parent.top
                                     anchors.bottom: parent.bottom
                                     width: 4
-                                    color: backend.fieldColors[builderLine.index % backend.fieldColors.length] || "transparent"
+                                    color: win.fieldColor(builderLine.colorIndex)
                                 }
                                 ColumnLayout {
                                     id: lineContents
@@ -2532,6 +2599,7 @@ ApplicationWindow {
                                     }
                                     RowLayout {
                                         Button {
+                                            objectName: "moveLineUp" + builderLine.index
                                             text: qsTr("Move up")
                                             enabled: builderLine.index > 0
                                             onClicked: { builderRows.move(builderLine.index, builderLine.index - 1, 1); editor.refresh() }
@@ -2712,7 +2780,7 @@ ApplicationWindow {
                         {heading: qsTr("3. Build a spine-label template"), body: qsTr("Open Templates, choose a branch, then select New template. Name the template and check its dimensions. Add lines containing fixed text or Koha fields such as call number, author cutter, series volume or Accelerated Reader level. Set each entry’s font, size and capitalization. Select Same line as above to put an entry beside the one above it. Use Trim to keep characters or text around a delimiter, and add a prefix or suffix if needed. The preview links each line to its output by color. Choose Item Type, Shelving Location, or Collection Code and type the code. Add another rule if needed and choose whether any or all rules must match. Save the template. The pencil edits, the copy icon clones, and the trash can deletes after confirmation.")},
                         {heading: qsTr("4. Scan items and choose templates"), body: qsTr("Use a scanner in keyboard mode that sends Enter after each barcode, or type the barcode and press Enter. Auto-Query is on by default. It looks up each barcode as you add it and lets you pick templates directly on Scan. Turn Auto-Query off to queue barcodes and look them up together with Submit to Koha. Each result shows its Home Library and offers templates for that branch. If a result has no matching templates, check the branch code and template rules. Use the trash can to remove an item from the queue.")},
                         {heading: qsTr("5. Review and print"), body: qsTr("Select a template for every item, then open Review labels. Compare the preview with the stock and edit any label text that needs adjustment. Review edits affect only this batch. Select Print batch to print. Windows uses the preferred printer or system default. Enable Show Windows print dialog in Print settings to choose the printer and stock for each job. Choose New batch when you are ready to scan again.")},
-                        {heading: qsTr("6. Share templates and change the appearance"), body: qsTr("In Settings → Share configuration, choose Export, check the branches to include, and save the JSON file. On another workstation, import it from the same screen and configure Koha and printing there. Settings → Appearance changes the theme for the current workstation. Dracula is the default, and Catppuccin Latte and Solarized Light are light options.")},
+                        {heading: qsTr("6. Share templates and change the appearance"), body: qsTr("In Settings → Share configuration, choose Export, check the branches to include, and save the JSON file. On another workstation, import it from the same screen and configure Koha and printing there. Settings → Appearance changes the theme for the current workstation. Dracula is the default. Light themes include Catppuccin Latte, Solarized Light, Porcelain, Sage, and Rosewater.")},
                         {heading: qsTr("Keyboard shortcuts"), body: qsTr("Enter   Add the barcode to the queue\nCtrl+L   Focus the barcode\nCtrl+P   Print the reviewed batch\nCtrl+Q   Quit\nF1   Open Help")}
                     ]
                     delegate: ColumnLayout {

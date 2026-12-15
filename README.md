@@ -8,7 +8,7 @@ Scan a batch of barcodes, select a matching template per book, edit the previews
 
 ## Install
 
-**Windows x64.** Download `Chiroprinter-1.0.0-Windows-x64.zip` from [GitHub Releases](https://github.com/Ampleforth/Chiroprinter/releases). Extract the ZIP and open `Chiroprinter.exe`. Keep the DLLs and folders beside the executable. Install the driver for your label printer separately.
+**Windows x64.** Download `Chiroprinter-1.0.1-Windows-x64.zip` from [GitHub Releases](https://github.com/Ampleforth/Chiroprinter/releases). Extract the ZIP and open `Chiroprinter.exe`. Keep the DLLs and folders beside the executable. Install the driver for your label printer separately.
 
 **Linux and Omarchy.** Install CMake, a C++17 compiler, Qt 6 Base, Qt Declarative, and Qt SVG, then run the following from the repository root.
 
@@ -36,7 +36,7 @@ Open **Templates**, select a branch, and choose **New template**. Branches and t
 - **Build the label.** Each entry can use fixed text, a Koha field, or a custom field key. Set its font, point size, weight, capitalization, and optional prefix or suffix. Trim a field by character count or by a numbered delimiter occurrence. Select **Same line as above** to put an entry beside the one above it with a space between them. **Split words** puts each word on its own line. The app wraps at word boundaries first and tries hyphenation if the label would overflow.
 - **Choose the source fields.** Common choices include call number, title, author, author cutter, collection, item type, shelving location, series, volume, year, copy, and Accelerated Reader data from MARC 526. Custom keys such as `ITEM.inventory_number` and `MARC.521.a` let you use additional values when Koha supplies them.
 - **Set the matching rules.** Choose Item Type, Shelving Location, Collection Code, or a custom field. Enter the code used by that branch. **Match any (OR)** admits an item when at least one rule matches. **Match all (AND)** requires every rule. A template with no rules is offered for every item in its branch.
-- **Check the preview.** The builder uses colors to identify which fields produce each piece of text. The app lists Arial Rounded MT Bold, Calibri, and Tahoma. Install the fonts you intend to print with. The preview flags substitutions and text that exceeds the label.
+- **Check the preview.** The builder and preview use your theme’s colors to identify each field. When you move a field, its color moves with it. Printed text stays black. The app lists Arial Rounded MT Bold, Calibri, and Tahoma. Install the fonts you intend to print with. The preview flags substitutions and text that exceeds the label.
 
 ![Template builder with color-coded call number and title fields for 1984](docs/screenshots/template-builder.png)
 
@@ -69,7 +69,9 @@ On the receiving workstation, import the file and review new or changed template
 
 ## Appearance, About, and updates
 
-Use **Settings → Appearance** to choose Dracula, the default, or one of the Catppuccin, Nord, and Solarized Light themes. **Settings → About** shows the app version and the full GPLv3 license. It also has a **Check for updates** button. On launch, the app checks the latest public GitHub release and offers a link if its version is newer. The **More Info** link at the bottom opens the project on GitHub.
+Editable text boxes in Settings have the same outlines as template fields. The outline thickens and changes color when a field has focus.
+
+In **Settings → Appearance**, select a thumbnail to apply and save a theme immediately. A checkmark identifies the current theme. Dracula is the default. Light themes include Catppuccin Latte, Solarized Light, Porcelain, Sage, and Rosewater. **Settings → About** shows the app version and the full GPLv3 license. It also has a **Check for updates** button. On launch, the app checks the latest public GitHub release and offers a link if its version is newer. The **More Info** link at the bottom opens the project on GitHub.
 
 ## Build on Windows
 

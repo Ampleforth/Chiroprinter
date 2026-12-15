@@ -40,8 +40,14 @@ constexpr double labelFeedOffsetMm = 0;
 constexpr double labelLeftOffsetMm = 0;
 #endif
 constexpr double lineTighteningPixels = 0.75 * 25.4 / 72 * pixelsPerMm;
-const QStringList draculaFields{"#8be9fd", "#ff79c6", "#50fa7b", "#bd93f9",
-                                "#ffb86c", "#f1fa8c", "#ff5555", "#f8f8f2"};
+QVariantMap previewTheme(const QString &id) {
+    for (const auto &entry : appThemes()) {
+        const auto theme = entry.toMap();
+        if (theme.value("id").toString() == id)
+            return theme;
+    }
+    return appThemes().first().toMap();
+}
 
 const QRegularExpression titleWordPattern(R"([\p{L}\p{N}][\p{L}\p{N}\p{M}]*(?:['’‐‑-][\p{L}\p{N}][\p{L}\p{N}\p{M}]*)*)");
 
@@ -178,13 +184,14 @@ QString withHyphenationPoints(const QString &text) {
     return result;
 }
 
-RenderedLabel renderLabel(const QVariantMap &label, const QVariantList &lines, bool colorFields,
+RenderedLabel renderLabel(const QVariantMap &label, const QVariantList &lines, const QVariantMap &theme,
                           bool usePrinterMargins, bool hyphenate) {
     const auto size = dimensions(label);
     if (!size.isValid() || lines.isEmpty())
         return {};
     QImage image(qRound(size.width() * pixelsPerMm), qRound(size.height() * pixelsPerMm), QImage::Format_RGB32);
-    image.fill(colorFields ? QColor("#282a36") : QColor(Qt::white));
+    const auto fields = theme.value("fields").toStringList();
+    image.fill(fields.isEmpty() ? QColor(Qt::white) : QColor(theme.value("background").toString()));
     const int sideInset = usePrinterMargins ? 0 : qCeil(pixelsPerMm * labelSideInsetMm);
     const int left = qMax(sideInset, qRound(pixelsPerMm * labelLeftOffsetMm));
     const int top = qRound(pixelsPerMm * labelFeedOffsetMm)
@@ -242,8 +249,10 @@ RenderedLabel renderLabel(const QVariantMap &label, const QVariantList &lines, b
         font.setBold(line.value("bold").toBool());
         QTextCharFormat format;
         format.setFont(font);
-        if (colorFields)
-            format.setForeground(QColor(draculaFields.at(index % draculaFields.size())));
+        if (!fields.isEmpty()) {
+            const auto slot = line.value("colorIndex", index).toUInt();
+            format.setForeground(QColor(fields.at(slot % fields.size())));
+        }
         value.replace("\r\n", "\n").replace('\r', '\n');
         if (hyphenate)
             value = withHyphenationPoints(value);
@@ -273,11 +282,11 @@ RenderedLabel renderLabel(const QVariantMap &label, const QVariantList &lines, b
     return {image, fits && bottom <= image.height()};
 }
 
-RenderedLabel render(const QVariantMap &label, const QVariantList &lines, bool colorFields, bool usePrinterMargins) {
-    auto original = renderLabel(label, lines, colorFields, usePrinterMargins, false);
+RenderedLabel render(const QVariantMap &label, const QVariantList &lines, const QVariantMap &theme, bool usePrinterMargins) {
+    auto original = renderLabel(label, lines, theme, usePrinterMargins, false);
     if (!original.fits && !original.image.isNull()) {
         // Qt draws a soft hyphen only when it wraps at that point.
-        auto hyphenated = renderLabel(label, lines, colorFields, usePrinterMargins, true);
+        auto hyphenated = renderLabel(label, lines, theme, usePrinterMargins, true);
         if (hyphenated.fits)
             return hyphenated;
     }
@@ -369,10 +378,6 @@ QStringList Backend::fonts() const {
     }
     families.sort(Qt::CaseInsensitive);
     return families;
-}
-
-QStringList Backend::fieldColors() const {
-    return draculaFields;
 }
 
 void Backend::report(const QString &message) {
@@ -1109,7 +1114,7 @@ QVariantMap Backend::preview(const QVariantMap &label, const QVariantList &lines
 }
 
 QVariantMap Backend::preview(const QVariantMap &label, const QVariantList &lines, bool colorFields, bool usePrinterMargins) const {
-    const auto drawn = render(label, lines, colorFields, usePrinterMargins);
+    const auto drawn = render(label, lines, colorFields ? previewTheme(m_themeId) : QVariantMap{}, usePrinterMargins);
     QByteArray png;
     if (!drawn.image.isNull()) {
         QBuffer buffer(&png);
@@ -1137,7 +1142,7 @@ bool Backend::printBatch(const QVariantList &jobs) {
         const auto job = jobs.at(i).toMap();
         const auto label = job.value("label").toMap();
         const auto lines = job.value("lines").toList();
-        const auto drawn = render(label, lines, false, usePrinterMargins);
+        const auto drawn = render(label, lines, {}, usePrinterMargins);
         if (!drawn.fits) {
             report(tr("Label %1 does not fit. Check its text and dimensions.").arg(i + 1));
             return false;
