@@ -10,7 +10,7 @@ Scan a batch of barcodes, select a matching template per book, edit the previews
 
 **Windows x64.** Download `Chiroprinter-1.0.1-Windows-x64.zip` from [GitHub Releases](https://github.com/Ampleforth/Chiroprinter/releases). Extract the ZIP and open `Chiroprinter.exe`. Keep the DLLs and folders beside the executable. Install the driver for your label printer separately.
 
-**Linux and Omarchy.** Install CMake, a C++17 compiler, Qt 6 Base, Qt Declarative, and Qt SVG, then run the following from the repository root.
+**Linux.** Install CMake, a C++17 compiler, Qt 6 Base, Qt Declarative, and Qt SVG, then run the following from the repository root.
 
 ```sh
 bin/test
